@@ -278,6 +278,13 @@ function Dashboard() {
                   >
                     Factory Curve Analyze
                   </Link>
+                  <Link
+                    to="/analytic/vibration_analyze"
+                    className="flex items-center gap-3 rounded-lg px-10 py-2 text-muted-foreground transition-all hover:text-primary"
+                    activeProps={activeProps}
+                  >
+                    Vibration Analyze
+                  </Link>
                 </CollapsibleContent>
               </Collapsible>
 

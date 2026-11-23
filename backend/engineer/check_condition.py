@@ -26,8 +26,18 @@ POWER_TOLERANCE = 0.05             # Shaft Power may exceed the curve power by t
 PEC_API_URL = os.getenv("PEC_API_URL", "https://www.pecsystem.net")
 
 
-def fetch_pec_curve_data(model_input: str) -> Optional[List[Dict[str, Any]]]:
-    """Fetch factory curve rows for a model directly from the PEC system's live API."""
+def _norm_model(name: Any) -> str:
+    """Collapse runs of whitespace and ignore case, so 'KISOS  80X50-200  2900RPM'
+    and 'KISOS 80x50-200 2900rpm' compare equal."""
+    return " ".join(str(name or "").split()).upper()
+
+
+def fetch_pec_curve_data(model_input: str, fallback_inputs: Optional[List[str]] = None) -> Optional[List[Dict[str, Any]]]:
+    """Fetch factory curve rows for a model directly from the PEC system's live API.
+
+    PEC names are '<model> <size>  <speed>RPM' with irregular spacing, so each candidate
+    name is matched exactly first, then whitespace/case-insensitively. `fallback_inputs`
+    are tried in order if `model_input` finds nothing."""
     try:
         models_resp = requests.get(f"{PEC_API_URL}/factory_model_api.php", timeout=15)
         models_resp.raise_for_status()
@@ -35,7 +45,12 @@ def fetch_pec_curve_data(model_input: str) -> Optional[List[Dict[str, Any]]]:
     except Exception:
         return None
 
-    match = next((m for m in models if m.get("model") == model_input), None)
+    match = None
+    for candidate in [model_input, *(fallback_inputs or [])]:
+        match = (next((m for m in models if m.get("model") == candidate), None)
+                 or next((m for m in models if _norm_model(m.get("model")) == _norm_model(candidate)), None))
+        if match:
+            break
     if not match or not match.get("fac_number"):
         return None
 
@@ -603,9 +618,16 @@ class ReportCheckResult:
             operation_head = float(self.pump_data["design_head"]) * hc
 
         # 1) Load data for the model from the PEC system (live source of truth)
-        self.data = fetch_pec_curve_data(model_input)
+        # Pump LOV records saved by the old LOV form may hold a truncated model (e.g. "KISOS"
+        # with the size "50x32-200" in pump_model_size), so also try "<model> <size>".
+        model_size = str(self.pump_data.get("pump_model_size") or "").strip()
+        fallback_inputs = []
+        if model_size and _norm_model(model_size) not in _norm_model(model):
+            fallback_inputs.append(f"{model} {model_size}  {speed}RPM")
+        self.data = fetch_pec_curve_data(model_input, fallback_inputs)
         if not self.data:
-            return {"error": f"Factory curve not found for model: {model_input}"}
+            tried = " | ".join([model_input, *fallback_inputs])
+            return {"error": f"Factory curve not found for model: {tried}"}
             
         # 2) Group by impeller dia & efficiency & npshr
         for item in self.data:

@@ -790,6 +790,26 @@ class MarsController:
     @http_post('/analysis-data')
     def get_analysis_data(self,payload: List[EngineerVibrationAnalysisPayload_schema]):
         payload_dicts = [item.dict() for item in payload]
+
+        # --- TEMP TEST LOGGING: dumps payload (sent) and result (received) to Desktop/Vibration Test ---
+        # TODO: remove this block once testing is done
+        test_dir = os.path.join(os.path.expanduser("~"), "Desktop", "Vibration Test")
+        os.makedirs(test_dir, exist_ok=True)
+        test_dump = {"request_payload": payload_dicts}
+
+        def _save_sent(extra=None):
+            if extra:
+                test_dump.update(extra)
+            with open(os.path.join(test_dir, "Vibration.json"), "w") as f:
+                json.dump(test_dump, f, indent=2, default=str)
+
+        def _save_result(result):
+            with open(os.path.join(test_dir, "Result.json"), "w") as f:
+                json.dump(result, f, indent=2, default=str)
+
+        _save_sent()  # always write the request file first, even if MARS/Analysis later throws
+        # --- END TEMP TEST LOGGING SETUP ---
+
         try:
             response_x = requests.post(
                 f"{os.getenv('URL_MARS')}/wave",
@@ -797,13 +817,13 @@ class MarsController:
                 timeout=10
             )
             print(f"X response status: {response_x.status_code}")
-            
+
             response_y = requests.post(
                 f"{os.getenv('URL_MARS')}/wave",
                 json=payload_dicts[1],
                 timeout=10
             )
-            
+
             print(f"Y response status: {response_y.status_code}")
             response_z = requests.post(
                 f"{os.getenv('URL_MARS')}/wave",
@@ -811,31 +831,42 @@ class MarsController:
                 timeout=10
             )
             print(f"Z response status: {response_z.status_code}")
-            
-            
+
+
             if response_x.status_code == 200 and response_y.status_code == 200 and response_z.status_code == 200:
                 data = [response_x.json(), response_y.json(), response_z.json()]
-                
+
+                # TEMP TEST LOGGING: raw waveform received from MARS (input to the analysis calc)
+                _save_sent({"mars_raw_wave_response": data})
+
                 response = requests.post(
                 f"{os.getenv('URL_ANALYSIS')}/fft_3axis_full",
                 json=data,
                 timeout=10
                 )
-                
+
                 print(f"Analysis response status: {response.status_code}")
-            
+
                 if response.status_code == 200:
-                    analysis_data = response.json() 
+                    analysis_data = response.json()
+
+                    # TEMP TEST LOGGING: final result after calculation (= what becomes vibrationAnalysisData[position])
+                    _save_result(analysis_data)
+
                     return JsonResponse(analysis_data, safe=False)
                 else:
+                    _save_result({"error": "No data received from Analysis API"})
                     return JsonResponse({"error": "No data received from Analysis API"}, status=500)
-                
+
             else:
+                _save_sent({"error": "No data received from MARS"})
                 return JsonResponse({"error": "No data received from MARS"}, status=500)
-            
+
         except Exception as e:
+            # TEMP TEST LOGGING: make sure an exception still leaves a trace of what went wrong
+            _save_sent({"exception": str(e)})
             return JsonResponse({"error": str(e)}, status=500)
-            
+
             
         
     #@http_post('/wave')

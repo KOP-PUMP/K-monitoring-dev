@@ -47,6 +47,7 @@ import { Route as AuthPumpListeditImport } from './routes/_auth/pump/list_edit'
 import { Route as AuthPumpEngineeringImport } from './routes/_auth/pump/engineering'
 import { Route as AuthPumpDetailImport } from './routes/_auth/pump/detail'
 import { Route as AuthCustomersDashboardImport } from './routes/_auth/customers/dashboard'
+import { Route as AuthAnalyticVibrationanalyzeImport } from './routes/_auth/analytic/vibration_analyze'
 import { Route as AuthAnalyticReporteditImport } from './routes/_auth/analytic/report_edit'
 import { Route as AuthAnalyticReportImport } from './routes/_auth/analytic/report'
 import { Route as AuthAnalyticFactorycurveanalyzeImport } from './routes/_auth/analytic/factory_curve_analyze'
@@ -236,6 +237,12 @@ const AuthCustomersDashboardRoute = AuthCustomersDashboardImport.update({
   getParentRoute: () => AuthRoute,
 } as any)
 
+const AuthAnalyticVibrationanalyzeRoute =
+  AuthAnalyticVibrationanalyzeImport.update({
+    path: '/analytic/vibration_analyze',
+    getParentRoute: () => AuthRoute,
+  } as any)
+
 const AuthAnalyticReporteditRoute = AuthAnalyticReporteditImport.update({
   path: '/analytic/report_edit',
   getParentRoute: () => AuthRoute,
@@ -339,6 +346,13 @@ declare module '@tanstack/react-router' {
       path: '/analytic/report_edit'
       fullPath: '/analytic/report_edit'
       preLoaderRoute: typeof AuthAnalyticReporteditImport
+      parentRoute: typeof AuthImport
+    }
+    '/_auth/analytic/vibration_analyze': {
+      id: '/_auth/analytic/vibration_analyze'
+      path: '/analytic/vibration_analyze'
+      fullPath: '/analytic/vibration_analyze'
+      preLoaderRoute: typeof AuthAnalyticVibrationanalyzeImport
       parentRoute: typeof AuthImport
     }
     '/_auth/customers/dashboard': {
@@ -580,6 +594,7 @@ export const routeTree = rootRoute.addChildren({
     AuthAnalyticFactorycurveanalyzeRoute,
     AuthAnalyticReportRoute,
     AuthAnalyticReporteditRoute,
+    AuthAnalyticVibrationanalyzeRoute,
     AuthCustomersDashboardRoute,
     AuthPumpDetailRoute,
     AuthPumpEngineeringRoute,
@@ -639,6 +654,7 @@ export const routeTree = rootRoute.addChildren({
         "/_auth/analytic/factory_curve_analyze",
         "/_auth/analytic/report",
         "/_auth/analytic/report_edit",
+        "/_auth/analytic/vibration_analyze",
         "/_auth/customers/dashboard",
         "/_auth/pump/detail",
         "/_auth/pump/engineering",
@@ -706,6 +722,10 @@ export const routeTree = rootRoute.addChildren({
     },
     "/_auth/analytic/report_edit": {
       "filePath": "_auth/analytic/report_edit.tsx",
+      "parent": "/_auth"
+    },
+    "/_auth/analytic/vibration_analyze": {
+      "filePath": "_auth/analytic/vibration_analyze.tsx",
       "parent": "/_auth"
     },
     "/_auth/customers/dashboard": {

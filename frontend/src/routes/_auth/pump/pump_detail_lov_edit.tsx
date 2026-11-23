@@ -40,6 +40,15 @@ import {
 import { useGetPECAllFactoryCurve } from "@/hook/factory_curve/factory_curve";
 import { PECFactoryCurveDataResponse } from "@/types/factory_curve/factory_curve_data";
 
+// PEC model names look like "KISOS  80X50-200  2900RPM" (irregular spacing, trailing speed).
+// Drop only the trailing "<speed>RPM" and tidy the spacing; never split on single spaces,
+// because models such as "KDIN 150-20 REV-1" have more than two parts.
+const stripPECSpeed = (name: string) =>
+  name
+    .replace(/\s*\d+\s*RPM\s*$/i, "")
+    .replace(/\s+/g, " ")
+    .trim();
+
 function MediaLOVEdit() {
   // Unit form setup
   const localstorage = window.localStorage.getItem("user");
@@ -60,8 +69,7 @@ function MediaLOVEdit() {
       const placeHolder: PECFactoryCurveDataResponse[] = [];
       const uniqueModels: string[] = [];
       factoryCurveNumber.forEach((item: PECFactoryCurveDataResponse) => {
-        const data_part_without_last = item.model.split(" ").slice(0, -1);
-        const model = data_part_without_last.join(" ").trim();
+        const model = stripPECSpeed(item.model);
 
         if (!uniqueModels.includes(model) && model.split(" ").length > 1) {
           placeHolder.push({
@@ -81,14 +89,14 @@ function MediaLOVEdit() {
 
     useEffect(() => {
     if (PECPumpModelSelected) {
-      const parts = PECPumpModelSelected.split(" ");
-      pumpDetailLOVForm.setValue("pump_code_name", PECPumpModelSelected);
+      const model = stripPECSpeed(PECPumpModelSelected);
+      const parts = model.split(" ");
+      pumpDetailLOVForm.setValue("pump_code_name", model);
       pumpDetailLOVForm.setValue("pump_brand", parts[0] || "");
-      pumpDetailLOVForm.setValue(
-        "pump_model",
-        `${parts[0] || ""} ${parts[1] || ""}`.trim(),
-      );
-      pumpDetailLOVForm.setValue("pump_model_size", parts[1] || "");
+      // pump_model is the text used to search the factory curve, so keep the whole
+      // PEC model name; the size is everything after the first word.
+      pumpDetailLOVForm.setValue("pump_model", model);
+      pumpDetailLOVForm.setValue("pump_model_size", parts.slice(1).join(" "));
     }
   }, [PECPumpModelSelected, pumpDetailLOVForm]);
 
