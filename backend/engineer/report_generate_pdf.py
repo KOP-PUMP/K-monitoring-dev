@@ -65,7 +65,8 @@ def render_curve_chart(curve_result):
 
     curve_points = sorted(curve_points, key=lambda p: p["flow"])
     design_dia = curve_points[0].get("imp_dia")
-    design_label = f"⌀{design_dia}mm (Selected)" if design_dia else "Selected diameter"
+    selected_tag = "Estimated" if curve_result.get("impeller_dia_estimated") else "Selected"
+    design_label = f"⌀{design_dia}mm ({selected_tag})" if design_dia else "Selected diameter"
     ax.plot(
         [p["flow"] for p in curve_points],
         [p["head"] for p in curve_points],

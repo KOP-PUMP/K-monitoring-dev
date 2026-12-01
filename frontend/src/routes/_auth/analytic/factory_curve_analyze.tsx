@@ -39,7 +39,8 @@ import { HeadFlowGraph } from "@/components/chart/HeadFlowGraph";
 import { PumpDetailLOVResponse, MediaLOVResponse } from "@/types/pump/pumps";
 
 const OperatingPointSchema = z.object({
-  design_impeller_dia: z.string().min(1, "*Required"),
+  // Optional: when blank it is estimated from the design flow/head.
+  design_impeller_dia: z.string().optional(),
   pump_model: z.string().min(1, "*Required"),
   pump_model_size: z.string().min(1, "*Required"),
   pump_speed: z.string().min(1, "*Required"),
@@ -115,6 +116,10 @@ function FactoryCurveAnalyze() {
     mutate(values, {
       onSuccess: (data) => {
         setPumpDetailCalData(data);
+        // Diameter left blank: fill in the size estimated from the flow/head point.
+        if (data?.impeller_dia_estimated && data?.impeller_dia_used != null) {
+          form.setValue("design_impeller_dia", String(data.impeller_dia_used));
+        }
       },
       onError: (err: any) => {
         console.error("Calculation failed:", err.message);
@@ -258,7 +263,7 @@ function FactoryCurveAnalyze() {
                           </FormLabel>
                           <FormControl className="w-full">
                             <Input
-                              placeholder="Impeller Diameter (mm)"
+                              placeholder="Optional - auto from Flow/Head"
                               {...field}
                             />
                           </FormControl>

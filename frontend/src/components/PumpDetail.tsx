@@ -646,7 +646,8 @@ export default function PumpList({ editId }: { editId?: string } = {}) {
 
   const handleCalculateClick = () => {
     const calculateFormSchema = z.object({
-      design_impeller_dia: z.string().min(1),
+      // Optional: when blank the backend estimates it from the design flow/head.
+      design_impeller_dia: z.string().optional(),
       pump_model: z.string().min(1),
       pump_model_size: z.string().min(1),
       pump_speed: z.string().min(1),
@@ -702,6 +703,14 @@ export default function PumpList({ editId }: { editId?: string } = {}) {
     mutate(formValues, {
       onSuccess: (data) => {
         console.log("✅ success:", data);
+        // The API answers 200 with { error } when it can't calculate (curve not found,
+        // point outside the impeller family, ...) — show it instead of crashing below.
+        if (data?.error) {
+          formPumpGeneralDetail.setError("design_impeller_dia", {
+            message: String(data.error),
+          });
+          return;
+        }
         setPumpDetailCalData(data);
       },
       onError: (err: any) => {
@@ -729,6 +738,12 @@ export default function PumpList({ editId }: { editId?: string } = {}) {
     if (pumpDetailCalData) {
       formPumpGeneralDetail.reset({
         ...generalDetailCurrentValue,
+        // Impeller diameter was left blank: fill in the size estimated from the
+        // design flow/head point.
+        ...(pumpDetailCalData.impeller_dia_estimated &&
+        pumpDetailCalData.impeller_dia_used != null
+          ? { design_impeller_dia: String(pumpDetailCalData.impeller_dia_used) }
+          : {}),
         min_flow: pumpDetailCalData.min_flow_point.point_flow
           .toFixed(2)
           .toString(),
@@ -2146,7 +2161,7 @@ export default function PumpList({ editId }: { editId?: string } = {}) {
                                 </FormLabel>
                                 <FormControl className="w-full">
                                   <Input
-                                    placeholder="Impeller Diameter (mm)"
+                                    placeholder="Optional - auto from Flow/Head"
                                     {...field}
                                   />
                                 </FormControl>

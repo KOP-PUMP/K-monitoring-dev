@@ -535,6 +535,68 @@ class ReportCheckResult:
         #return float(np.clip(est, 0.0, 100.0))
         return None, False
 
+    def _trim_curve_poly(self, dia: float, upper: str, lower: str):
+        """Cubic fit of the curve interpolated at `dia` between the `lower`/`upper`
+        impeller curves — the same construction curve_cal() uses for a size that
+        is not one of the vendor's own curves."""
+        pairs = self.interpolate(dia, upper, lower, "imp")
+        x = np.array([p["flow"] for p in pairs]); y = np.array([p["head"] for p in pairs])
+        return np.poly1d(np.polyfit(x, y, 3))
+
+    def estimate_impeller_dia(self, flow: float, head: float) -> Dict[str, Any]:
+        """Find the impeller diameter whose curve passes through the operating point.
+
+        1) Head of every impeller curve at `flow` -> find the two curves the point
+           lies between (head grows with diameter at a fixed flow).
+        2) Interpolate the diameter between them (linear in diameter, as the rest of
+           curve_cal does), then refine it against the curve curve_cal will really
+           build for that diameter, so the drawn curve passes through (flow, head).
+        Returns {"impeller_dia": float} (rounded to 0.1 mm) or {"error": str}."""
+        if head is None or head <= 0:
+            return {"error": "Impeller diameter is blank: a design head is required to estimate it from the operating point."}
+
+        heads_at_q = []  # (dia, head) for the curves whose flow range covers `flow`
+        for key in self.imp_key:
+            pts = sorted(((float(p["flow"]), float(p["head"])) for p in self.imp_grouped[key]), key=lambda t: t[0])
+            if len(pts) < 2 or flow < pts[0][0] or flow > pts[-1][0]:
+                continue
+            q = [p[0] for p in pts]; h = [p[1] for p in pts]
+            heads_at_q.append((float(key), key, float(np.interp(flow, q, h))))
+        heads_at_q.sort(key=lambda t: t[0])
+
+        if len(heads_at_q) < 2:
+            return {"error": (
+                f"Cannot estimate the impeller diameter: flow {flow:.2f} m3/h is outside the range "
+                f"of this pump's impeller curves. Check the flow value, its unit, or the pump model."
+            )}
+
+        lo = hi = None
+        for a, b in zip(heads_at_q, heads_at_q[1:]):
+            if a[2] <= head <= b[2]:
+                lo, hi = a, b
+                break
+        if lo is None:
+            h_lo, h_hi = heads_at_q[0][2], heads_at_q[-1][2]
+            return {"error": (
+                f"Cannot estimate the impeller diameter: at {flow:.2f} m3/h this pump's curves give "
+                f"{h_lo:.2f}-{h_hi:.2f} m (⌀{heads_at_q[0][0]:g}-{heads_at_q[-1][0]:g} mm), "
+                f"but the design head is {head:.2f} m. Check the head value, its unit, or the pump model."
+            )}
+
+        d_lo, k_lo, h_lo = lo; d_hi, k_hi, h_hi = hi
+        dia = d_lo if h_hi == h_lo else d_lo + (head - h_lo) * (d_hi - d_lo) / (h_hi - h_lo)
+
+        # Refine against the real built curve (its point pairing shifts the head at `flow` slightly).
+        try:
+            from scipy.optimize import brentq
+            f = lambda d: float(self._trim_curve_poly(d, k_hi, k_lo)(flow)) - head
+            if f(d_lo) * f(d_hi) < 0:
+                dia = float(brentq(f, d_lo, d_hi, xtol=1e-3))
+        except Exception:
+            pass  # keep the linear estimate
+
+        return {"impeller_dia": round(dia, 1)}
+
     def curve_head_at(self, flow: float) -> float:
         """Head on the selected impeller's curve at `flow` (m3/h)."""
         coeffs = self.desired_imp_fit.best_coefficients
@@ -596,7 +658,14 @@ class ReportCheckResult:
             operation_flow = 635.0  # m3/h
             operation_head = 11.5   # m
         else:
-            impeller_dia = float(self.pump_data["design_impeller_dia"])
+            # Impeller diameter is optional: when blank it is estimated below from the
+            # design flow/head point (see estimate_impeller_dia).
+            dia_raw = self.pump_data.get("design_impeller_dia")
+            dia_raw = str(dia_raw).strip() if dia_raw is not None else ""
+            try:
+                impeller_dia = float(dia_raw) if dia_raw else None
+            except ValueError:
+                return {"error": f"Invalid impeller diameter: {dia_raw}"}
             model = self.pump_data["pump_model"]
             speed = self.pump_data["pump_speed"]
             model_input = f"{model}  {speed}RPM"
@@ -690,7 +759,7 @@ class ReportCheckResult:
         # between two real sizes is fine (interpolated below); only reject when it falls
         # outside the whole range this pump actually has data for.
         available_dias = sorted(float(d) for d in self.imp_key)
-        if impeller_dia < available_dias[0] or impeller_dia > available_dias[-1]:
+        if impeller_dia is not None and (impeller_dia < available_dias[0] or impeller_dia > available_dias[-1]):
             dia_list = ", ".join(f"{d:g}" for d in available_dias)
             return {
                 "error": (
@@ -715,6 +784,15 @@ class ReportCheckResult:
         # return {"imp_fits": {k: v.to_dict() for k, v in self.imp_fits.items()}}
         # return {"eff_fits": {k: v.to_dict() for k, v in self.eff_fits.items()}}
         
+        # 3b) No impeller diameter given: find it from the operating point (flow, head)
+        # — which two impeller curves the point lies between, then interpolate the size.
+        impeller_dia_estimated = impeller_dia is None
+        if impeller_dia_estimated:
+            est = self.estimate_impeller_dia(operation_flow, operation_head)
+            if est.get("error"):
+                return {"error": est["error"]}
+            impeller_dia = est["impeller_dia"]
+
         # 4) Desired impeller curve
         impeller_dia_str = f"{impeller_dia:.2f}"
         if impeller_dia_str in self.imp_fits:
@@ -985,6 +1063,8 @@ class ReportCheckResult:
             "operation_point": operation_point,
             "min_imp_curve_data": min_imp_curve_data,
             "max_imp_curve_data": max_imp_curve_data,
+            "impeller_dia_used": impeller_dia,
+            "impeller_dia_estimated": impeller_dia_estimated,
             "min_imp_dia": min_dia_key,
             "max_imp_dia": max_dia_key,
             "recommended_range": {"flow_min": round(0.8 * f_bep, 4), "flow_max": round(1.1 * f_bep, 4)},

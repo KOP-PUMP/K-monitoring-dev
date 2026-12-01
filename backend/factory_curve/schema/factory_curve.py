@@ -79,7 +79,8 @@ class CalPumpResponse_schema(Schema):
     curve: List[CurveDataAtImp_schema]
 
 class CalPumpPayload_schema(Schema):
-    design_impeller_dia : str
+    # Optional: when blank, curve_cal() estimates it from the design flow/head point.
+    design_impeller_dia : Optional[str] = None
     pump_model : str
     pump_model_size : str
     pump_speed : str
