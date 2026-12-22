@@ -17,17 +17,6 @@ import {
 } from "@/components/ui/form";
 import { FormBox } from "@/components/common/FormBox";
 import { Combobox, ComboboxItemProps } from "@/components/common/ComboBox";
-import {
-  Sheet,
-  SheetClose,
-  SheetContent,
-  SheetDescription,
-  SheetFooter,
-  SheetHeader,
-  SheetTitle,
-  SheetTrigger,
-} from "@/components/ui/sheet";
-import { Search } from "lucide-react";
 
 import {
   useGetAllUnitLOVData,
@@ -36,6 +25,7 @@ import {
 } from "@/hook/pump/pump";
 import { useGetCalPumpData } from "@/hook/factory_curve/factory_curve";
 import { HeadFlowGraph } from "@/components/chart/HeadFlowGraph";
+import { CataloguePicker } from "@/components/form/CataloguePicker";
 import { PumpDetailLOVResponse, MediaLOVResponse } from "@/types/pump/pumps";
 
 const OperatingPointSchema = z.object({
@@ -59,10 +49,7 @@ const OperatingPointSchema = z.object({
 type OperatingPointForm = z.infer<typeof OperatingPointSchema>;
 
 function FactoryCurveAnalyze() {
-  const [pumpModelSearch, setPumpModelSearch] = useState("");
-  const [pumpModelResults, setPumpModelResults] = useState<
-    PumpDetailLOVResponse[] | undefined
-  >();
+  const [selectedModelKey, setSelectedModelKey] = useState<string>();
   const [pumpDetailCalData, setPumpDetailCalData] = useState<any>();
 
   const { data: pumpDetailLOVResponse } = useGetPumpDetailLOV("");
@@ -95,6 +82,7 @@ function FactoryCurveAnalyze() {
   });
 
   const handleSelectPumpModel = (data: PumpDetailLOVResponse) => {
+    setSelectedModelKey(data.pump_lov_id ?? data.pump_code_name);
     form.setValue("pump_model", data.pump_model ?? "");
     form.setValue("pump_model_size", data.pump_model_size ?? "");
     form.clearErrors(["pump_model", "pump_model_size"]);
@@ -164,87 +152,25 @@ function FactoryCurveAnalyze() {
                                 readOnly
                               />
                             </FormControl>
-                            <Sheet>
-                              <SheetTrigger asChild>
-                                <Button type="button" className="w-32 gap-1">
-                                  <Search className="h-3.5 w-3.5" />
-                                  Find
-                                </Button>
-                              </SheetTrigger>
-                              <SheetContent
-                                side="right"
-                                className="w-[400px] sm:w-[540px]"
-                                style={{ zIndex: 1000 }}
-                              >
-                                <SheetHeader>
-                                  <SheetTitle>Select a Pump Model</SheetTitle>
-                                  <SheetDescription>
-                                    Choose a pump model from the list below
-                                  </SheetDescription>
-                                </SheetHeader>
-                                <div className="py-6">
-                                  <Input
-                                    placeholder="Search model..."
-                                    className="mb-6"
-                                    value={pumpModelSearch}
-                                    onChange={(e) => {
-                                      const searchValue =
-                                        e.target.value.toLowerCase();
-                                      setPumpModelSearch(e.target.value);
-                                      setPumpModelResults(
-                                        pumpDetailLOVResponse?.filter((data) =>
-                                          data.pump_model
-                                            ?.toLowerCase()
-                                            .includes(searchValue),
-                                        ),
-                                      );
-                                    }}
-                                  />
-                                  <div className="space-y-4 h-[400px] max-h-[400px] overflow-y-auto">
-                                    {(pumpModelSearch === ""
-                                      ? pumpDetailLOVResponse
-                                      : pumpModelResults
-                                    )?.length ? (
-                                      (pumpModelSearch === ""
-                                        ? pumpDetailLOVResponse
-                                        : pumpModelResults
-                                      )?.map((data) => (
-                                        <SheetClose
-                                          key={data.pump_lov_id}
-                                          className="p-3 border rounded-md cursor-pointer hover:bg-muted flex flex-col w-full"
-                                          onClick={() =>
-                                            handleSelectPumpModel(data)
-                                          }
-                                        >
-                                          <div className="font-medium">
-                                            {data.pump_code_name}
-                                          </div>
-                                          <div className="text-sm text-muted-foreground flex flex-col items-start">
-                                            <p>Brand : {data.pump_brand}</p>
-                                            <p>Model : {data.pump_model}</p>
-                                            <p>
-                                              Model Size :{" "}
-                                              {data.pump_model_size}
-                                            </p>
-                                          </div>
-                                        </SheetClose>
-                                      ))
-                                    ) : (
-                                      <div className="h-[400px] p-3 border rounded-md flex justify-center items-center">
-                                        <p className="text-sm">
-                                          Pump not found.
-                                        </p>
-                                      </div>
-                                    )}
-                                  </div>
-                                </div>
-                                <SheetFooter>
-                                  <SheetClose asChild>
-                                    <Button type="button">Done</Button>
-                                  </SheetClose>
-                                </SheetFooter>
-                              </SheetContent>
-                            </Sheet>
+                            <CataloguePicker
+                              title="Find pump model"
+                              description="Models from Pump Data."
+                              items={(pumpDetailLOVResponse ?? []) as PumpDetailLOVResponse[]}
+                              getKey={(d) => d.pump_lov_id ?? d.pump_code_name ?? ""}
+                              getTitle={(d) => d.pump_code_name || d.pump_model || ""}
+                              getSub={(d) => [d.pump_brand, d.pump_design].filter(Boolean).join(" · ")}
+                              getSpecs={(d) => [
+                                [d.pump_model_size, "size"],
+                                [d.pump_stage, d.pump_stage === "1" ? "stage" : "stages"],
+                                [d.pump_impeller_max_size, "mm max Ø"],
+                              ]}
+                              selected={field.value ? selectedModelKey : undefined}
+                              onPick={(d) => handleSelectPumpModel(d)}
+                              addHref="/pump/pump_detail_lov_edit"
+                              addLabel="Add a pump model"
+                              searchPlaceholder="Search model, size, brand…"
+                              filter={{ label: "Brand", get: (d) => d.pump_brand }}
+                            />
                           </div>
                         </div>
                         <FormMessage />

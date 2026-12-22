@@ -29,7 +29,6 @@ import {
   SheetClose,
   SheetContent,
   SheetDescription,
-  SheetFooter,
   SheetHeader,
   SheetTitle,
   SheetTrigger,
@@ -42,7 +41,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { PlusCircle } from "lucide-react";
+import { PlusCircle, X } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
@@ -427,6 +426,8 @@ function TotalReport() {
   });
 
   const { data: reportCheckData } = useGetEngineerReportCheck(id);
+  // ?start=true (e.g. "Start maintenance" on Pump Detail) opens the panel straight away.
+  const [startOpen, setStartOpen] = useState(!!start);
 
   /* const handleOpenReport = (id: string) => {
     setReportID(id);
@@ -697,75 +698,72 @@ function TotalReport() {
           {/* <Link to="/analytic/report_edit" search={{ id: id }}>
             <Button>Create Report</Button>
           </Link> */}
-          {/* ?start=true (e.g. "Start maintenance" on Pump Detail) opens this panel straight away */}
-          <Sheet defaultOpen={!!start}>
-            <SheetTrigger>
-              <Button>Maintenance Start</Button>
+          <Sheet
+            open={startOpen}
+            onOpenChange={(o) => {
+              setStartOpen(o);
+              if (o) setReportDetail((r: any) => ({ ...r, doc_customer: "", doc_no: "", doc_number_engineer: "" }));
+            }}
+          >
+            <SheetTrigger asChild>
+              <Button className="gap-2">
+                <PlusCircle className="h-4 w-4" />
+                Maintenance Start
+              </Button>
             </SheetTrigger>
-            <SheetContent>
-              <SheetHeader>
-                <SheetTitle>Maintenance Report Create</SheetTitle>
-                <SheetDescription>
-                  Please add detail in order to start maintenance report
-                </SheetDescription>
-                <div className="gap-4 pt-8">
-                  <form
-                    className="flex flex-col items-start gap-4"
-                    onSubmit={(events) => handleCreateReportCheck(events)}
-                  >
-                    <Label htmlFor="doc_customer" className="text-right">
-                      Document Customer
-                    </Label>
-                    <Input
-                      id="doc_customer"
-                      className="w-full"
-                      onChange={(e) =>
-                        setReportDetail({
-                          ...reportDetail,
-                          doc_customer: e.target.value,
-                        })
-                      }
-                    />
-                    <Label htmlFor="doc_no" className="text-right">
-                      Document No.
-                    </Label>
-                    <Input
-                      id="doc_no"
-                      className="w-full"
-                      onChange={(e) =>
-                        setReportDetail({
-                          ...reportDetail,
-                          doc_no: e.target.value,
-                        })
-                      }
-                    />
-                    <Label htmlFor="doc_number_engineer" className="text-right">
-                      Document Engineer
-                    </Label>
-                    <Input
-                      id="doc_number_engineer"
-                      className="w-full"
-                      onChange={(e) =>
-                        setReportDetail({
-                          ...reportDetail,
-                          doc_number_engineer: e.target.value,
-                        })
-                      }
-                    />
-                    <SheetFooter>
-                      <SheetClose asChild>
-                        <Button
-                          className="bg-green-500 hover:bg-green-600 w-full"
-                          type="submit"
-                        >
-                          <PlusCircle className="mr-2 h-3.5 w-3.5" />
-                          Create
-                        </Button>
-                      </SheetClose>
-                    </SheetFooter>
-                  </form>
+            <SheetContent side="right" className="flex w-full flex-col gap-0 bg-card p-0 text-foreground sm:max-w-[440px]">
+              <SheetHeader className="flex-row items-start gap-3 space-y-0 px-5 pb-3 pt-5 text-left">
+                <div className="min-w-0 flex-1">
+                  <SheetTitle className="text-lg">Start a maintenance report</SheetTitle>
+                  <SheetDescription className="mt-0.5 text-[13px]">
+                    Add the document numbers, then fill in the report itself.
+                  </SheetDescription>
                 </div>
+                <SheetClose asChild>
+                  <Button type="button" variant="outline" size="icon" aria-label="Close" className="h-9 w-9 shrink-0">
+                    <X className="h-4 w-4" />
+                  </Button>
+                </SheetClose>
               </SheetHeader>
+              <form
+                className="flex flex-1 flex-col"
+                onSubmit={(events) => {
+                  handleCreateReportCheck(events);
+                  setStartOpen(false);
+                }}
+              >
+                <div className="flex-1 space-y-[18px] overflow-y-auto px-5 py-3">
+                  {[
+                    { key: "doc_customer", label: "Customer document", hint: "e.g. the customer PO" },
+                    { key: "doc_no", label: "Document no.", hint: "" },
+                    { key: "doc_number_engineer", label: "Engineer document no.", hint: "" },
+                  ].map((f) => (
+                    <div key={f.key} className="space-y-1.5">
+                      <Label htmlFor={f.key} className="flex items-center gap-1 text-[13px] font-medium text-foreground">
+                        {f.label} <span className="text-xs font-normal text-muted-foreground">(optional)</span>
+                      </Label>
+                      <Input
+                        id={f.key}
+                        value={reportDetail[f.key] ?? ""}
+                        placeholder={f.hint}
+                        className="h-10 rounded-lg border-border/70 bg-card xl:h-9"
+                        onChange={(e) => setReportDetail({ ...reportDetail, [f.key]: e.target.value })}
+                      />
+                    </div>
+                  ))}
+                </div>
+                <div className="flex items-center justify-end gap-2 border-t border-border/60 px-5 py-3">
+                  <SheetClose asChild>
+                    <Button type="button" variant="outline">
+                      Cancel
+                    </Button>
+                  </SheetClose>
+                  <Button type="submit" className="gap-1.5" disabled={createMutation.isPending}>
+                    <PlusCircle className="h-4 w-4" />
+                    Create report
+                  </Button>
+                </div>
+              </form>
             </SheetContent>
           </Sheet>
         </div>

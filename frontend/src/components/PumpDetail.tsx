@@ -3,25 +3,15 @@ import { z } from "zod";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { FieldPath, useForm, useWatch, UseFormReturn } from "react-hook-form";
 import { Link } from "@tanstack/react-router";
-import { AlertTriangle, BookOpen, Calculator, Eye, ImageUp, Loader2, Lock, Search, X } from "lucide-react";
+import { AlertTriangle, BookOpen, Calculator, Check, Eye, ImageUp, Loader2, Lock, Undo2, X } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import {
-  Sheet,
-  SheetClose,
-  SheetContent,
-  SheetDescription,
-  SheetFooter,
-  SheetHeader,
-  SheetTitle,
-  SheetTrigger,
-} from "@/components/ui/sheet";
 import { FormField, FormItem, FormMessage } from "@/components/ui/form";
 import { EditPage } from "@/components/form/EditPage";
 import { FormSection } from "@/components/form/FormSection";
 import { NumberField, SelectField, TextField } from "@/components/form/fields";
 import { FieldOption, fieldGridClass, lastUpdated } from "@/components/form/utils";
+import { CataloguePicker, PickerChange } from "@/components/form/CataloguePicker";
 import { ReportSectionNav } from "@/components/report/ReportSections";
 import { HeadFlowGraph } from "@/components/chart/HeadFlowGraph";
 import {
@@ -134,6 +124,33 @@ const CALC_INPUTS: Key[] = [
 ];
 const CALC_REQUIRED: Key[] = ["pump_speed", "design_flow", "design_head", "media_name", "media_density"];
 const CALC_ERROR = "calc_results" as Key;
+
+type Picked = Record<string, string | null | undefined>;
+/** Catalogue entries use "-" for "no value". */
+const blank = (v: unknown) => ["", "-", "—"].includes(String(v ?? "").trim());
+/** Ids filled by a pick: applied, but not listed as a change. */
+const HIDDEN_PICK = new Set(["company_id", "pump_lov_id", "mat_lov_id", "motor_lov_id", "shaft_seal_lov_id", "media_lov_id"]);
+/** Labels for the "what changes" list. */
+const PICK_LABELS: Record<string, string> = {
+  company_code: "Customer code", customer_industry_group: "Industry group", company_name_en: "Name (EN)",
+  company_name_th: "Name (TH)", address_en: "Address (EN)", address_th: "Address (TH)", map: "Map",
+  province: "Province", sales_area: "Sales area",
+  pump_code_name: "Pump model", pump_brand: "Brand", pump_model: "Model", pump_model_size: "Model size",
+  pump_design: "Design", pump_standard: "Standard", pump_standard_no: "Standard no.", pump_impeller_type: "Impeller type",
+  pump_flange_con_std: "Flange standard", pump_type_name: "Type", pump_stage: "Stages", pump_seal_chamber: "Seal chamber",
+  pump_oil_seal: "Oil seal", pump_max_temp: "Max temperature", pump_suction_size_id: "Suction ID",
+  pump_suction_size: "Suction size", pump_suction_rating: "Suction rating", pump_discharge_size_id: "Discharge ID",
+  pump_discharge_size: "Discharge size", pump_discharge_rating: "Discharge rating", pump_impeller_max_size: "Max impeller Ø",
+  mat_code_name: "Material set", pump_type_mat: "Material type", pump_mat_code: "Material code", casing_mat: "Casing",
+  casing_cover_mat: "Casing cover", impeller_mat: "Impeller", liner_mat: "Liner", pump_base_mat: "Base",
+  pump_head_mat: "Pump head", pump_head_cover_mat: "Pump head cover", stage_casing_diffuser_mat: "Stage casing / diffuser",
+  motor_code_name: "Motor", motor_model: "Model", motor_brand: "Brand", motor_drive: "Drive", motor_standard: "Standard",
+  motor_ie: "IE class", motor_speed: "Speed", motor_rated: "Rated power", motor_factor: "Power factor",
+  motor_connection: "Connection", motor_phase: "Phase", motor_efficiency: "Efficiency", motor_rated_current: "Rated current",
+  coup_type: "Coupling",
+  shaft_seal_code_name: "Shaft seal", shaft_seal_design: "Design", shaft_seal_brand: "Brand", shaft_seal_model: "Model",
+  shaft_seal_material: "Material", mechanical_seal_api_plan: "API plan",
+};
 
 /** Labels in page order, for the error summary. */
 const LABELS: Record<string, string> = {
@@ -361,8 +378,7 @@ export default function PumpList({ editId }: { editId?: string } = {}) {
   const setMany = (vals: Record<string, string | undefined | null>) => {
     for (const [k, v] of Object.entries(vals)) form.setValue(k as Key, (v ?? "") as any, { shouldDirty: true, shouldValidate: true });
   };
-  const pickCompany = (d: CompaniesResponse) =>
-    setMany({
+  const companyValues = (d: CompaniesResponse): Picked => ({
       company_id: d.company_id != null ? String(d.company_id) : "",
       company_code: d.customer_code,
       customer_industry_group: d.customer_industry_group,
@@ -373,9 +389,8 @@ export default function PumpList({ editId }: { editId?: string } = {}) {
       map: d.map,
       province: d.province,
       sales_area: d.sales_area,
-    });
-  const pickModel = (d: PumpDetailLOVResponse) =>
-    setMany({
+  });
+  const modelValues = (d: PumpDetailLOVResponse): Picked => ({
       pump_lov_id: d.pump_lov_id, pump_code_name: d.pump_code_name, pump_brand: d.pump_brand, pump_model: d.pump_model,
       pump_model_size: d.pump_model_size, pump_design: d.pump_design, pump_standard: d.pump_standard,
       pump_standard_no: d.pump_standard_no, pump_impeller_type: d.pump_impeller_type, pump_flange_con_std: d.pump_flange_con_std,
@@ -384,7 +399,7 @@ export default function PumpList({ editId }: { editId?: string } = {}) {
       pump_suction_size: d.pump_suction_size, pump_suction_rating: d.pump_suction_rating,
       pump_discharge_size_id: d.pump_discharge_size_id, pump_discharge_size: d.pump_discharge_size,
       pump_discharge_rating: d.pump_discharge_rating, pump_impeller_max_size: d.pump_impeller_max_size,
-    });
+  });
   const pickMedia = (name: string) => {
     const m = ((mediaQuery.data ?? []) as MediaLOVResponse[]).find((x) => x.media_name === name);
     if (!m) return;
@@ -395,15 +410,13 @@ export default function PumpList({ editId }: { editId?: string } = {}) {
       vapor_pressure: m.vapor_pressure, vapor_pressure_unit: m.vapor_pressure_unit,
     });
   };
-  const pickMaterial = (d: PumpMatLOVResponse) =>
-    setMany({
+  const materialValues = (d: PumpMatLOVResponse): Picked => ({
       mat_lov_id: d.mat_lov_id, mat_code_name: d.mat_code_name, pump_type_mat: d.pump_type_mat, pump_mat_code: d.pump_mat_code,
       casing_mat: d.casing_mat, casing_cover_mat: d.casing_cover_mat, impeller_mat: d.impeller_mat, liner_mat: d.liner_mat,
       pump_base_mat: d.pump_base_mat, pump_head_mat: d.pump_head_mat, pump_head_cover_mat: d.pump_head_cover_mat,
       stage_casing_diffuser_mat: d.stage_casing_diffuser_mat,
-    });
-  const pickMotor = (d: MotorDetailLOVResponse) =>
-    setMany({
+  });
+  const motorValues = (d: MotorDetailLOVResponse): Picked => ({
       motor_lov_id: d.motor_lov_id, motor_code_name: d.motor_code_name, motor_model: d.motor_model, motor_brand: d.motor_brand,
       motor_drive: d.motor_drive, motor_standard: d.motor_standard, motor_ie: d.motor_ie, motor_speed: d.motor_speed,
       motor_speed_unit: d.motor_speed_unit, motor_rated: d.motor_rated, motor_rated_unit: d.motor_rated_unit,
@@ -411,13 +424,68 @@ export default function PumpList({ editId }: { editId?: string } = {}) {
       motor_efficiency: d.motor_efficiency, motor_efficiency_unit: d.motor_efficiency_unit,
       motor_rated_current: d.motor_rated_current, motor_rated_current_unit: d.motor_rated_current_unit,
       ...(d.coup_type ? { coup_type: d.coup_type } : {}),
-    });
-  const pickSeal = (d: PumpShaftSealLOVResponse) =>
-    setMany({
+  });
+  const sealValues = (d: PumpShaftSealLOVResponse): Picked => ({
       shaft_seal_lov_id: d.shaft_seal_lov_id, shaft_seal_code_name: d.shaft_seal_code_name, shaft_seal_design: d.shaft_seal_design,
       shaft_seal_brand: d.shaft_seal_brand, shaft_seal_model: d.shaft_seal_model, shaft_seal_material: d.shaft_seal_material,
       mechanical_seal_api_plan: d.mechanical_seal_api_plan,
+  });
+
+  /** What a catalogue pick would change in the form (ids hidden, units shown with their value). */
+  const changesOf = (vals: Picked): PickerChange[] => {
+    const cur = form.getValues() as Record<string, string | undefined>;
+    const show = (src: Record<string, string | null | undefined>, k: string) => {
+      const val = blank(src[k]) ? "" : String(src[k]).trim();
+      const unit = blank(src[`${k}_unit`]) ? "" : String(src[`${k}_unit`]).trim();
+      return val && unit ? `${val} ${unit}` : val;
+    };
+    return Object.keys(vals)
+      .filter((k) => !HIDDEN_PICK.has(k) && !k.endsWith("_unit"))
+      .map((k) => ({ key: k, label: PICK_LABELS[k] ?? k, from: show(cur, k), to: show(vals, k) }))
+      .filter((ch) => ch.from !== ch.to);
+  };
+  /** Writes a pick into the form. keepEmpty: leave the user's value where the catalogue has none. */
+  const [undo, setUndo] = React.useState<{ message: string; snapshot: Picked; section: string } | null>(null);
+  const [flash, setFlash] = React.useState<string | null>(null);
+  React.useEffect(() => {
+    if (!flash) return;
+    const t = setTimeout(() => setFlash(null), 1600);
+    return () => clearTimeout(t);
+  }, [flash]);
+  React.useEffect(() => {
+    if (!undo) return;
+    const t = setTimeout(() => setUndo(null), 10_000);
+    return () => clearTimeout(t);
+  }, [undo]);
+
+  /** Writes a pick into the form, then offers Undo. keepEmpty: leave the user's value where the catalogue has none. */
+  const applyPick = (
+    vals: Picked,
+    { keepEmpty }: { keepEmpty: boolean },
+    meta: { what: string; name?: string | null; section: string },
+  ) => {
+    const cur = form.getValues() as Record<string, string | undefined>;
+    const write = Object.fromEntries(Object.entries(vals).filter(([k, v]) => !(keepEmpty && blank(v) && !blank(cur[k]))));
+    const snapshot = Object.fromEntries(Object.keys(write).map((k) => [k, cur[k] ?? ""]));
+    const count = Object.keys(write).filter(
+      (k) => !HIDDEN_PICK.has(k) && !k.endsWith("_unit") && String(cur[k] ?? "") !== String(write[k] ?? ""),
+    ).length;
+    setMany(write);
+    setFlash(meta.section);
+    setUndo({
+      message: `${meta.what} changed${meta.name ? ` to ${meta.name}` : ""} · ${count} ${count === 1 ? "field" : "fields"} updated`,
+      snapshot,
+      section: meta.section,
     });
+  };
+  const v = useWatch({ control: c }) as PumpForm;
+
+  const undoPick = () => {
+    if (!undo) return;
+    setMany(undo.snapshot);
+    setFlash(undo.section);
+    setUndo(null);
+  };
 
   /* ---------------- save */
   const createMutation = useCreatePumpDetail();
@@ -445,7 +513,6 @@ export default function PumpList({ editId }: { editId?: string } = {}) {
     return res;
   };
 
-  const v = useWatch({ control: c }) as PumpForm;
   const title = isEdit ? "Edit pump" : "Add pump";
   const subtitle = isEdit
     ? [v.pump_code_name, v.tag_no && `Tag ${v.tag_no}`].filter(Boolean).join(" · ") || undefined
@@ -496,7 +563,7 @@ export default function PumpList({ editId }: { editId?: string } = {}) {
       plain
     >
       {/* 1 · Customer & installation */}
-      <Card id="pe-customer">
+      <Card id="pe-customer" flash={flash === "pe-customer"}>
         <FormSection
           first
           number={1}
@@ -521,9 +588,15 @@ export default function PumpList({ editId }: { editId?: string } = {}) {
                 items={(companyQuery.data ?? []) as CompaniesResponse[]}
                 getKey={(d) => d.customer_code ?? String(d.company_id)}
                 getTitle={(d) => d.company_name_en || d.customer_code || ""}
-                getSub={(d) => [d.customer_code, d.company_name_th, d.province].filter(Boolean).join(" · ")}
+                getSub={(d) => [d.customer_code, d.company_name_th].filter(Boolean).join(" · ")}
+                getSpecs={(d) => [[d.province], [d.sales_area]]}
                 selected={v.company_code}
-                onPick={pickCompany}
+                addHref="/users/company_edit"
+                addLabel="Add a customer"
+                searchPlaceholder="Search code or name…"
+                filter={{ label: "Sales area", get: (d) => d.sales_area }}
+                getChanges={(d) => changesOf(companyValues(d))}
+                onPick={(d, o) => applyPick(companyValues(d), o, { what: "Customer", name: d.company_name_en, section: "pe-customer" })}
               />
             }
           />
@@ -556,7 +629,7 @@ export default function PumpList({ editId }: { editId?: string } = {}) {
       </Card>
 
       {/* 2 · Pump model */}
-      <Card id="pe-model">
+      <Card id="pe-model" flash={flash === "pe-model"}>
         <FormSection
           first
           number={2}
@@ -583,9 +656,20 @@ export default function PumpList({ editId }: { editId?: string } = {}) {
                     items={(modelQuery.data ?? []) as PumpDetailLOVResponse[]}
                     getKey={(d) => d.pump_lov_id ?? d.pump_code_name ?? ""}
                     getTitle={(d) => d.pump_code_name || d.pump_model || ""}
-                    getSub={(d) => [d.pump_brand, d.pump_model, d.pump_design, d.pump_type_name].filter(Boolean).join(" · ")}
+                    getSub={(d) => [d.pump_brand, d.pump_design].filter(Boolean).join(" · ")}
+                    getSpecs={(d) => [
+                      [d.pump_model_size, "size"],
+                      [d.pump_stage, d.pump_stage === "1" ? "stage" : "stages"],
+                      [d.pump_impeller_max_size, "mm max Ø"],
+                      [d.pump_suction_size && d.pump_discharge_size ? `${d.pump_suction_size} / ${d.pump_discharge_size}` : undefined, "suction / discharge"],
+                    ]}
                     selected={v.pump_code_name}
-                    onPick={pickModel}
+                    addHref="/pump/pump_detail_lov_edit"
+                    addLabel="Add a pump model"
+                    searchPlaceholder="Search model, size, brand…"
+                    filter={{ label: "Brand", get: (d) => d.pump_brand }}
+                    getChanges={(d) => changesOf(modelValues(d))}
+                onPick={(d, o) => applyPick(modelValues(d), o, { what: "Pump model", name: d.pump_code_name, section: "pe-model" })}
                   />
                 }
               />
@@ -642,7 +726,7 @@ export default function PumpList({ editId }: { editId?: string } = {}) {
       </Card>
 
       {/* 3 · Application */}
-      <Card id="pe-application">
+      <Card id="pe-application" flash={flash === "pe-application"}>
         <FormSection
           first
           number={3}
@@ -669,7 +753,7 @@ export default function PumpList({ editId }: { editId?: string } = {}) {
       </Card>
 
       {/* 4 · Performance */}
-      <Card id="pe-performance">
+      <Card id="pe-performance" flash={flash === "pe-performance"}>
         <FormSection
           first
           number={4}
@@ -757,7 +841,7 @@ export default function PumpList({ editId }: { editId?: string } = {}) {
       </Card>
 
       {/* 5 · Materials */}
-      <Card id="pe-materials">
+      <Card id="pe-materials" flash={flash === "pe-materials"}>
         <FormSection first number={5} title="Materials" description="Pick a set to fill everything at once, then adjust single parts if needed.">
           <Chosen
             form={form}
@@ -773,9 +857,17 @@ export default function PumpList({ editId }: { editId?: string } = {}) {
                 items={(matQuery.data ?? []) as PumpMatLOVResponse[]}
                 getKey={(d) => d.mat_lov_id ?? d.mat_code_name ?? ""}
                 getTitle={(d) => d.mat_code_name || ""}
-                getSub={(d) => [d.pump_mat_code, d.pump_type_mat, d.casing_mat, d.impeller_mat].filter(Boolean).join(" · ")}
+                getSub={(d) => [d.pump_mat_code, d.pump_type_mat].filter(Boolean).join(" · ")}
+                getSpecs={(d) => [
+                  [d.casing_mat, "casing"],
+                  [d.impeller_mat, "impeller"],
+                ]}
                 selected={v.mat_code_name}
-                onPick={pickMaterial}
+                addHref="/pump/material_lov_edit"
+                addLabel="Add a material set"
+                searchPlaceholder="Search code or material…"
+                getChanges={(d) => changesOf(materialValues(d))}
+                onPick={(d, o) => applyPick(materialValues(d), o, { what: "Material set", name: d.mat_code_name, section: "pe-materials" })}
               />
             }
           />
@@ -791,7 +883,7 @@ export default function PumpList({ editId }: { editId?: string } = {}) {
       </Card>
 
       {/* 6 · Motor & coupling */}
-      <Card id="pe-motor">
+      <Card id="pe-motor" flash={flash === "pe-motor"}>
         <FormSection
           first
           number={6}
@@ -817,11 +909,19 @@ export default function PumpList({ editId }: { editId?: string } = {}) {
                 items={(motorQuery.data ?? []) as MotorDetailLOVResponse[]}
                 getKey={(d) => d.motor_lov_id ?? d.motor_code_name ?? ""}
                 getTitle={(d) => d.motor_code_name || d.motor_model || ""}
-                getSub={(d) =>
-                  [d.motor_brand, d.motor_rated && `${d.motor_rated} ${d.motor_rated_unit ?? ""}`, d.motor_ie].filter(Boolean).join(" · ")
-                }
+                getSub={(d) => d.motor_brand ?? ""}
+                getSpecs={(d) => [
+                  [d.motor_rated, d.motor_rated_unit || "kW"],
+                  [d.motor_speed, d.motor_speed_unit || "rpm"],
+                  [d.motor_ie],
+                ]}
                 selected={v.motor_code_name}
-                onPick={pickMotor}
+                addHref="/pump/motor_lov_edit"
+                addLabel="Add a motor"
+                searchPlaceholder="Search name, brand, kW…"
+                filter={{ label: "Brand", get: (d) => d.motor_brand }}
+                getChanges={(d) => changesOf(motorValues(d))}
+                onPick={(d, o) => applyPick(motorValues(d), o, { what: "Motor", name: d.motor_code_name, section: "pe-motor" })}
               />
             }
           />
@@ -846,7 +946,7 @@ export default function PumpList({ editId }: { editId?: string } = {}) {
       </Card>
 
       {/* 7 · Mechanical seal */}
-      <Card id="pe-seal">
+      <Card id="pe-seal" flash={flash === "pe-seal"}>
         <FormSection first number={7} title="Mechanical seal" control={c} fields={["mech_size", "mech_main_pre", "mech_main_temp"]}>
           <Chosen
             form={form}
@@ -862,9 +962,19 @@ export default function PumpList({ editId }: { editId?: string } = {}) {
                 items={(sealQuery.data ?? []) as PumpShaftSealLOVResponse[]}
                 getKey={(d) => d.shaft_seal_lov_id ?? d.shaft_seal_code_name ?? ""}
                 getTitle={(d) => d.shaft_seal_code_name || d.shaft_seal_model || ""}
-                getSub={(d) => [d.shaft_seal_brand, d.shaft_seal_design, d.shaft_seal_material].filter(Boolean).join(" · ")}
+                getSub={(d) => d.shaft_seal_brand ?? ""}
+                getSpecs={(d) => [
+                  [d.shaft_seal_design],
+                  [d.shaft_seal_material],
+                  [d.mechanical_seal_api_plan],
+                ]}
                 selected={v.shaft_seal_code_name}
-                onPick={pickSeal}
+                addHref="/pump/shaft_seal_lov_edit"
+                addLabel="Add a shaft seal"
+                searchPlaceholder="Search code, brand, material…"
+                filter={{ label: "Brand", get: (d) => d.shaft_seal_brand }}
+                getChanges={(d) => changesOf(sealValues(d))}
+                onPick={(d, o) => applyPick(sealValues(d), o, { what: "Shaft seal", name: d.shaft_seal_code_name, section: "pe-seal" })}
               />
             }
           />
@@ -881,7 +991,7 @@ export default function PumpList({ editId }: { editId?: string } = {}) {
       </Card>
 
       {/* 8 · Flanges & piping */}
-      <Card id="pe-flanges">
+      <Card id="pe-flanges" flash={flash === "pe-flanges"}>
         <FormSection
           first
           number={8}
@@ -928,7 +1038,7 @@ export default function PumpList({ editId }: { editId?: string } = {}) {
       </Card>
 
       {/* 9 · Bearings */}
-      <Card id="pe-bearings">
+      <Card id="pe-bearings" flash={flash === "pe-bearings"}>
         <FormSection first number={9} title="Bearings">
           <TextField control={c} name="bearing_de_one" label="Bearing DE 1" optional />
           <TextField control={c} name="bearing_de_two" label="Bearing DE 2" optional />
@@ -942,17 +1052,22 @@ export default function PumpList({ editId }: { editId?: string } = {}) {
           <TextField control={c} name="bearing_last_chg_dt" label="Last bearing change" optional type="date" />
         </FormSection>
       </Card>
+
+      {undo && <UndoBar message={undo.message} onUndo={undoPick} onClose={() => setUndo(null)} />}
     </EditPage>
   );
 }
 
 /* ------------------------------------------------------------------ building blocks */
 
-function Card({ id, children }: { id: string; children: React.ReactNode }) {
+function Card({ id, flash, children }: { id: string; flash?: boolean; children: React.ReactNode }) {
   return (
     <div
       id={id}
-      className="scroll-mt-28 rounded-xl border border-border/70 bg-card shadow-[0_1px_2px_rgba(15,23,42,0.04)]"
+      className={cn(
+        "scroll-mt-28 rounded-xl border border-border/70 bg-card shadow-[0_1px_2px_rgba(15,23,42,0.04)] transition-shadow duration-500",
+        flash && "border-primary/60 shadow-[0_0_0_4px_hsl(var(--primary)/0.18)]",
+      )}
     >
       {children}
     </div>
@@ -1054,97 +1169,6 @@ function Chosen({
   );
 }
 
-/** Side sheet: search a catalogue list and pick one entry. */
-function CataloguePicker<T>({
-  title,
-  description,
-  items,
-  getKey,
-  getTitle,
-  getSub,
-  selected,
-  onPick,
-}: {
-  title: string;
-  description: string;
-  items: T[];
-  getKey: (d: T) => string;
-  getTitle: (d: T) => string;
-  getSub: (d: T) => string;
-  selected?: string;
-  onPick: (d: T) => void;
-}) {
-  const [query, setQuery] = React.useState("");
-  const list = React.useMemo(() => {
-    const q = query.trim().toLowerCase();
-    const rows = items.filter((d) => getTitle(d));
-    return q ? rows.filter((d) => `${getTitle(d)} ${getSub(d)}`.toLowerCase().includes(q)) : rows;
-  }, [items, query, getTitle, getSub]);
-
-  return (
-    <Sheet onOpenChange={(open) => !open && setQuery("")}>
-      <SheetTrigger asChild>
-        <Button type="button" variant="outline" className="h-10 shrink-0 gap-1.5 bg-card xl:h-9">
-          <Search className="h-4 w-4" /> {selected ? "Change" : "Find"}
-        </Button>
-      </SheetTrigger>
-      <SheetContent side="right" className="flex w-full flex-col sm:max-w-md" style={{ zIndex: 1000 }}>
-        <SheetHeader>
-          <SheetTitle>{title}</SheetTitle>
-          <SheetDescription>{description}</SheetDescription>
-        </SheetHeader>
-        <div className="relative py-4">
-          <Search className="pointer-events-none absolute left-2.5 top-[26px] h-4 w-4 text-muted-foreground" />
-          <Input
-            autoFocus
-            type="search"
-            aria-label={title}
-            placeholder="Search…"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            className="h-10 pl-8"
-          />
-        </div>
-        <p className="pb-2 text-xs text-muted-foreground">{list.length} found</p>
-        <div role="listbox" aria-label={title} className="-mx-1 flex-1 space-y-1.5 overflow-y-auto px-1">
-          {list.length === 0 && (
-            <p className="py-8 text-center text-sm text-muted-foreground">
-              {items.length ? `Nothing matches “${query}”.` : "The list is empty."}
-            </p>
-          )}
-          {list.map((d) => {
-            const active = !!selected && (getKey(d) === selected || getTitle(d) === selected);
-            return (
-              <SheetClose asChild key={getKey(d)}>
-                <button
-                  type="button"
-                  role="option"
-                  aria-selected={active}
-                  onClick={() => onPick(d)}
-                  className={cn(
-                    "w-full rounded-lg border px-3 py-2.5 text-left transition-colors",
-                    active ? "border-primary bg-primary/10" : "border-border/70 bg-card hover:border-primary/40 hover:bg-muted/40",
-                  )}
-                >
-                  <div className="text-sm font-semibold text-foreground">{getTitle(d)}</div>
-                  {getSub(d) && <div className="mt-0.5 text-xs text-muted-foreground">{getSub(d)}</div>}
-                </button>
-              </SheetClose>
-            );
-          })}
-        </div>
-        <SheetFooter className="pt-3">
-          <SheetClose asChild>
-            <Button type="button" variant="outline">
-              Close
-            </Button>
-          </SheetClose>
-        </SheetFooter>
-      </SheetContent>
-    </Sheet>
-  );
-}
-
 function PhotoField({
   current,
   changed,
@@ -1237,6 +1261,29 @@ function CalcBanner({ stale, done, pending, onRun }: { stale: boolean; done: boo
         {done ? "Results match the duty point above." : "Not calculated yet — the numbers below fill in when you calculate."}
       </span>
       {button}
+    </div>
+  );
+}
+
+/** Small bar above the Save bar after a catalogue pick: what changed, with Undo. */
+function UndoBar({ message, onUndo, onClose }: { message: string; onUndo: () => void; onClose: () => void }) {
+  return (
+    <div
+      role="status"
+      className="fixed bottom-20 left-1/2 z-40 flex max-w-[calc(100vw-2rem)] -translate-x-1/2 items-center gap-3 rounded-xl bg-foreground py-2 pl-4 pr-2 text-sm text-background shadow-[0_10px_30px_rgba(15,23,42,0.25)] animate-in fade-in slide-in-from-bottom-2"
+    >
+      <Check className="h-4 w-4 shrink-0 text-green-400" />
+      <span className="min-w-0 truncate">{message}</span>
+      <button
+        type="button"
+        onClick={onUndo}
+        className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg bg-white/15 px-3 font-semibold hover:bg-white/25"
+      >
+        <Undo2 className="h-4 w-4" /> Undo
+      </button>
+      <button type="button" aria-label="Dismiss" onClick={onClose} className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg opacity-70 hover:opacity-100">
+        <X className="h-4 w-4" />
+      </button>
     </div>
   );
 }

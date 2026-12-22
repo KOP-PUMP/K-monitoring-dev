@@ -3,22 +3,10 @@ import { createFileRoute, useSearch } from "@tanstack/react-router";
 import { z } from "zod";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { Search } from "lucide-react";
 
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import {
-  Sheet,
-  SheetClose,
-  SheetContent,
-  SheetDescription,
-  SheetFooter,
-  SheetHeader,
-  SheetTitle,
-  SheetTrigger,
-} from "@/components/ui/sheet";
 import { FormField, FormItem, FormLabel, FormControl, useFormField } from "@/components/ui/form";
 import { EditPage } from "@/components/form/EditPage";
+import { CataloguePicker } from "@/components/form/CataloguePicker";
 import { FormSection } from "@/components/form/FormSection";
 import { NumberField, TextField } from "@/components/form/fields";
 import { controlBox, lastUpdated } from "@/components/form/utils";
@@ -31,7 +19,6 @@ import {
 import { useGetPECAllFactoryCurve } from "@/hook/factory_curve/factory_curve";
 import { PECFactoryCurveDataResponse } from "@/types/factory_curve/factory_curve_data";
 import { PumpDetailLOVResponse } from "@/types/pump/pumps";
-import { cn } from "@/lib/utils";
 
 type PumpDetailForm = z.infer<typeof PumpDetailLOVSchema>;
 
@@ -86,6 +73,18 @@ function PumpDetailLOVEdit() {
   });
 
   const curveQuery = useGetPECAllFactoryCurve();
+  /** One entry per model (speed variants collapsed). */
+  const pecModels = React.useMemo(() => {
+    const seen = new Set<string>();
+    const list: PECFactoryCurveDataResponse[] = [];
+    for (const item of curveQuery.data ?? []) {
+      const model = stripPECSpeed(item.model ?? "");
+      if (!model || seen.has(model) || model.split(" ").length < 2) continue;
+      seen.add(model);
+      list.push({ ...item, model });
+    }
+    return list;
+  }, [curveQuery.data]);
   const recordQuery = useGetPumpDetailLOV(id);
   const record = id ? recordQuery.data?.[0] : undefined;
 
@@ -176,10 +175,18 @@ function PumpDetailLOVEdit() {
                     />
                   </FormControl>
                 </div>
-                <ModelPicker
-                  curves={curveQuery.data ?? []}
-                  selected={(field.value as string) ?? ""}
-                  onPick={pickModel}
+                <CataloguePicker
+                  title="Find pump model"
+                  description="Models from the factory curves. Pick one to fill the model fields."
+                  items={pecModels}
+                  getKey={(m) => m.model}
+                  getTitle={(m) => m.model}
+                  getSub={(m) => m.brand ?? ""}
+                  getSpecs={(m) => [[m.equipment], [m.curve_format, "curve"]]}
+                  selected={field.value ? stripPECSpeed(String(field.value)) : undefined}
+                  onPick={(m) => pickModel(m.model)}
+                  searchPlaceholder="Search model, e.g. KDIN 125"
+                  filter={{ label: "Series", get: (m) => m.curve_format }}
                 />
               </div>
               <CodeNameMessage />
@@ -229,98 +236,6 @@ function CodeNameMessage() {
     <p id={formMessageId} className="text-xs text-destructive">
       {String(error.message)}
     </p>
-  );
-}
-
-/** Side sheet to search the PEC factory-curve models and pick one. */
-function ModelPicker({
-  curves,
-  selected,
-  onPick,
-}: {
-  curves: PECFactoryCurveDataResponse[];
-  selected: string;
-  onPick: (model: string) => void;
-}) {
-  const [query, setQuery] = React.useState("");
-
-  // One entry per model (speed variants collapsed), filtered as you type.
-  const models = React.useMemo(() => {
-    const seen = new Set<string>();
-    const list: PECFactoryCurveDataResponse[] = [];
-    for (const item of curves) {
-      const model = stripPECSpeed(item.model ?? "");
-      if (!model || seen.has(model) || model.split(" ").length < 2) continue;
-      seen.add(model);
-      list.push({ ...item, model });
-    }
-    const q = query.trim().toLowerCase();
-    return q ? list.filter((m) => m.model.toLowerCase().includes(q)) : list;
-  }, [curves, query]);
-
-  return (
-    <Sheet>
-      <SheetTrigger asChild>
-        <Button type="button" variant="outline" className="h-10 shrink-0 gap-1.5 bg-card xl:h-9">
-          <Search className="h-4 w-4" /> Find
-        </Button>
-      </SheetTrigger>
-      <SheetContent side="right" className="flex w-full flex-col sm:max-w-md" style={{ zIndex: 1000 }}>
-        <SheetHeader>
-          <SheetTitle>Find pump model</SheetTitle>
-          <SheetDescription>Models from the factory curves. Pick one to fill the model fields.</SheetDescription>
-        </SheetHeader>
-        <div className="relative py-4">
-          <Search className="pointer-events-none absolute left-2.5 top-[26px] h-4 w-4 text-muted-foreground" />
-          <Input
-            autoFocus
-            type="search"
-            aria-label="Search pump model"
-            placeholder="Search model, e.g. KDIN 125"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            className="h-10 pl-8"
-          />
-        </div>
-        <p className="pb-2 text-xs text-muted-foreground">{models.length} models</p>
-        <div role="listbox" aria-label="Pump models" className="-mx-1 flex-1 space-y-1.5 overflow-y-auto px-1">
-          {models.length === 0 && (
-            <p className="py-8 text-center text-sm text-muted-foreground">No models match “{query}”.</p>
-          )}
-          {models.map((m) => {
-            const active = stripPECSpeed(selected) === m.model;
-            return (
-              <SheetClose asChild key={m.model}>
-                <button
-                  type="button"
-                  role="option"
-                  aria-selected={active}
-                  onClick={() => onPick(m.model)}
-                  className={cn(
-                    "w-full rounded-lg border px-3 py-2.5 text-left transition-colors",
-                    active
-                      ? "border-primary bg-primary/10"
-                      : "border-border/70 bg-card hover:border-primary/40 hover:bg-muted/40",
-                  )}
-                >
-                  <div className="text-sm font-semibold text-foreground">{m.model}</div>
-                  <div className="mt-0.5 text-xs text-muted-foreground">
-                    {[m.brand, m.equipment, m.curve_format].filter(Boolean).join(" · ")}
-                  </div>
-                </button>
-              </SheetClose>
-            );
-          })}
-        </div>
-        <SheetFooter className="pt-3">
-          <SheetClose asChild>
-            <Button type="button" variant="outline">
-              Close
-            </Button>
-          </SheetClose>
-        </SheetFooter>
-      </SheetContent>
-    </Sheet>
   );
 }
 
