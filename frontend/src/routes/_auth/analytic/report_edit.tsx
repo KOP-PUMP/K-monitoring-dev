@@ -11,6 +11,11 @@ import {
 } from "@/types/amalytic/report_check_data";
 import { VibrationCheckSection } from "@/components/VibrationCheckSection";
 import {
+  sensorConfigToSavedFields,
+  type Position as VibrationPosition,
+  type VibrationSensorConfig,
+} from "@/components/vibration/sensorConfig";
+import {
   useCreateEngineerReportCalCheck,
   useCreateEngineerReportVibeCheck,
   useCreateEngineerReportVisualCheck,
@@ -119,6 +124,9 @@ function ReportEdit() {
   const { id } = useSearch({ from: "/_auth/analytic/report_edit" });
   const [pumpLOVData, setPumpLOVData] = useState<ComboboxItemProps[]>([]);
   const [pumpUnitLOVData, setPumpUnitLOVData] = useState<ComboboxItemProps[]>();
+  const [vibrationSensorConfigs, setVibrationSensorConfigs] = useState<
+    Partial<Record<VibrationPosition, VibrationSensorConfig>>
+  >({});
   const [vibrationAnalysisData, setVibrationAnalysisData] = useState<
     Record<string, EngineerVibrationAnalysisPositionData | null>
   >({
@@ -398,7 +406,10 @@ function ReportEdit() {
     const data: EngineerReportCheckVibe = {
       check_id: id ?? "",
 
-      //Measure timestamps from vibrationAnalysisData coltime
+      // Sensor placement (axial axis + angle) per point, so a reopened report swaps axes the same way
+      ...sensorConfigToSavedFields(vibrationSensorConfigs),
+
+      //Measure timestamps from vibrationAnalysisData coltime (per plane, already swapped)
       pump_nde_x_date: vibrationAnalysisData.pump_nde?.x.coltime,
       pump_nde_y_date: vibrationAnalysisData.pump_nde?.y.coltime,
       pump_nde_z_date: vibrationAnalysisData.pump_nde?.z.coltime,
@@ -1348,6 +1359,7 @@ function ReportEdit() {
                   <VibrationCheckSection
                     onVibrationAnalysisDataChange={setVibrationAnalysisData}
                     savedVibeData={reportCheckData?.data_vibe}
+                    onSensorConfigChange={setVibrationSensorConfigs}
                   />
                   <FormBox field="Vibration - Temperature & Environment">
                       <FormField

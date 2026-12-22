@@ -236,7 +236,7 @@ function TotalPump() {
             variant="ghost"
             onClick={() => column.toggleSorting(column.getIsSorted() === "asc")}
           >
-            Company Name (Eng)
+            Company Name (TH)
             <ArrowUpDown className="pl-2" />
           </Button>
         );

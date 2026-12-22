@@ -168,6 +168,14 @@ class EngineerReportCheckVibe_schema(Schema):
     temp_motor_nde : Optional[str] = None
     temp_motor_de : Optional[str] = None
     env_vibration : Optional[str] = None
+    pump_nde_axial_axis : Optional[str] = None
+    pump_nde_sensor_angle : Optional[int] = None
+    pump_de_axial_axis : Optional[str] = None
+    pump_de_sensor_angle : Optional[int] = None
+    motor_nde_axial_axis : Optional[str] = None
+    motor_nde_sensor_angle : Optional[int] = None
+    motor_de_axial_axis : Optional[str] = None
+    motor_de_sensor_angle : Optional[int] = None
     
 class EngineerReportCheckVisual_schema(Schema):
     check_id : Optional[str] = None

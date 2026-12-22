@@ -20,12 +20,12 @@ const chartData = [
 ];
 
 const chartConfig = {
-  desktop: {
-    label: "Desktop",
+  Need: {
+    label: "Need",
     color: "hsl(var(--chart-1))",
   },
-  mobile: {
-    label: "Mobile",
+  Filled: {
+    label: "Filled",
     color: "hsl(var(--chart-2))",
   },
 } satisfies ChartConfig;
@@ -50,8 +50,8 @@ export function PumpMaintenanceChart() {
             />
             <ChartTooltip content={<ChartTooltipContent hideLabel />} />
             <ChartLegend content={<ChartLegendContent />} />
-            <Bar dataKey="Filled" stackId="a" fill="var(--color-mobile)" radius={[0, 0, 4, 4]} />
-            <Bar dataKey="Need" stackId="a" fill="var(--color-desktop)" radius={[4, 4, 0, 0]} />
+            <Bar dataKey="Filled" stackId="a" fill="var(--color-Filled)" radius={[0, 0, 4, 4]} />
+            <Bar dataKey="Need" stackId="a" fill="var(--color-Need)" radius={[4, 4, 0, 0]} />
           </BarChart>
         </ChartContainer>
       </CardContent>

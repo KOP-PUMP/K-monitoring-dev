@@ -122,7 +122,7 @@ function MaterialLOVEdit() {
     <div className="flex-1 space-y-4 p-8 pt-6">
       <div className="flex items-center justify-between space-y-2">
         <h2 className="text-3xl font-bold tracking-tight">
-          {id ? "Updating Motor" : "Adding Motor"}
+          {id ? "Updating Material" : "Adding Material"}
         </h2>
         <Link to="/pump/material_lov_list">Back</Link>
       </div>
@@ -143,7 +143,7 @@ function MaterialLOVEdit() {
               )}
             >
               <div className="text-foreground dark:text-foreground grow flex-1">
-                <FormBox field="Motor Information">
+                <FormBox field="Material Information">
                   <div className="space-y-2">
                     <FormField
                       control={materialLOVForm.control}

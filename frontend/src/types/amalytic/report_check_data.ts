@@ -123,6 +123,15 @@ export interface EngineerReportCheckVibe {
     temp_motor_nde ?: string 
     temp_motor_de ?: string 
     env_vibration ?: string 
+    // Sensor placement per point: axial axis 'x' | 'y', angle 0 | 90 | 180 | 270
+    pump_nde_axial_axis ?: string | null
+    pump_nde_sensor_angle ?: number | null
+    pump_de_axial_axis ?: string | null
+    pump_de_sensor_angle ?: number | null
+    motor_nde_axial_axis ?: string | null
+    motor_nde_sensor_angle ?: number | null
+    motor_de_axial_axis ?: string | null
+    motor_de_sensor_angle ?: number | null
 
 }
 

@@ -74,6 +74,7 @@ import {
 import { EngineerReportFileCreateSchema } from "@/validators/engineer";
 
 import { ExtendedColumnDef} from "@/types/table";
+import { useGetDashboardStats } from "@/hook/pump/pump";
 
 const ReportFileList = ({
   reports,
@@ -408,6 +409,7 @@ function TotalReport() {
   const createMutation = useCreateEngineerReportCheck();
   const deleteReportCheckMutation = useDeleteEngineerReportCheck();
   const { id } = useSearch({ from: "/_auth/analytic/report" });
+  const { data: dashboardStats } = useGetDashboardStats();
   const [openFileAction, setOpenFileAction] = useState(false);
   const [reportFileID, setReportFileID] = useState<string | null>(null);
   const [deleteCheckId, setDeleteCheckId] = useState<string | null>(null);
@@ -774,8 +776,12 @@ function TotalReport() {
             <GearIcon />
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold">12</div>
-            <p className="text-xs text-muted-foreground">Placeholder</p>
+            <div className="text-2xl font-bold">
+              {dashboardStats?.active_pumps ?? "-"}
+            </div>
+            <p className="text-xs text-muted-foreground">
+              Good condition / Acceptable for long term use
+            </p>
           </CardContent>
         </Card>
         <Card>
@@ -786,8 +792,12 @@ function TotalReport() {
             <PersonIcon />
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold">3</div>
-            <p className="text-xs text-muted-foreground">Placeholder</p>
+            <div className="text-2xl font-bold">
+              {dashboardStats?.customer_count ?? "-"}
+            </div>
+            <p className="text-xs text-muted-foreground">
+              Customer role users
+            </p>
           </CardContent>
         </Card>
         <Card>
@@ -798,8 +808,12 @@ function TotalReport() {
             <ClockIcon />
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold">11</div>
-            <p className="text-xs text-muted-foreground">Placeholder</p>
+            <div className="text-2xl font-bold">
+              {dashboardStats?.requiring_maintenance ?? "-"}
+            </div>
+            <p className="text-xs text-muted-foreground">
+              Vibration causes damage
+            </p>
           </CardContent>
         </Card>
         <Card>
@@ -810,8 +824,12 @@ function TotalReport() {
             <FileTextIcon />
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold">1</div>
-            <p className="text-xs text-muted-foreground">Placeholder</p>
+            <div className="text-2xl font-bold">
+              {dashboardStats?.needing_recheck ?? "-"}
+            </div>
+            <p className="text-xs text-muted-foreground">
+              Acceptable for short term operation / New add
+            </p>
           </CardContent>
         </Card>
       </div>

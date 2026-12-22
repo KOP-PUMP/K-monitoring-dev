@@ -11,33 +11,6 @@ import {
   Brush,
 } from "recharts";
 import {
-  Collapsible,
-  CollapsibleContent,
-  CollapsibleTrigger,
-} from "@/components/ui/collapsible";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
-import {
-  Dialog,
-  DialogClose,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-  DialogTrigger,
-} from "@/components/ui/dialog";
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from "@/components/ui/popover";
-import {
   Table,
   TableBody,
   TableCell,
@@ -45,13 +18,10 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { Calendar } from "@/components/ui/calendar";
-import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Spinner } from "@/components/ui/spinner";
 import { FormBox } from "@/components/common/FormBox";
-import { ChevronDownIcon } from "lucide-react";
 import {
   useGetEquipmentFromMars,
   useGetAllMeasureDataFromMars,
@@ -62,11 +32,37 @@ import {
   EngineerReportCheckVibe,
   EngineerVibrationAnalysisPositionData,
 } from "@/types/amalytic/report_check_data";
+import {
+  DEFAULT_VIBRATION_SENSOR_CONFIG,
+  POSITIONS,
+  POSITION_LABELS,
+  formatSensorConfig,
+  getAxisMapping,
+  isAxisSwapped,
+  normalizeVibrationAxes,
+  readSavedSensorConfig,
+  savedPlaneTimesToRawTimes,
+  type Position,
+  type VibrationSensorConfig,
+} from "@/components/vibration/sensorConfig";
+import {
+  DIAGRAM_POINTS,
+  POINT_COLORS,
+  PumpTrainDiagram,
+} from "@/components/vibration/PumpTrainDiagram";
+import { VibrationPointDialog } from "@/components/vibration/VibrationPointDialog";
+
+// Kept exported here so existing imports of these from this file keep working.
+export {
+  DEFAULT_VIBRATION_SENSOR_CONFIG,
+  normalizeVibrationAxes,
+  type VibrationSensorConfig,
+};
 
 type MeasureType = "acceleration" | "velocity" | "displacement";
 
-const AXIS_COLORS = { x: "#3b82f6", y: "#22c55e", z: "#ef4444" };
-const AXIS_LABELS = { x: "Horizontal X", y: "Axial Y", z: "Vertical Z" };
+const AXIS_COLORS = { x: "#2563eb", y: "#15803d", z: "#c2410c" };
+const AXIS_LABELS = { x: "Horizontal", y: "Axial", z: "Vertical" };
 
 const buildWaveData = (
   d: EngineerVibrationAnalysisPositionData,
@@ -228,350 +224,6 @@ const VibrationGraphs = React.memo(
   },
 );
 
-// Which sensor axis actually points along the pump shaft (axial), and the angle
-// the sensor was clamped at around the shaft when measuring the radial plane.
-// At 90/270 the radial axis "opposite" axialAxis reads Horizontal and Z reads
-// Vertical; at 0/180 that's swapped (see Horizontal = r1·sinθ − Z·cosθ /
-// Vertical = Z·sinθ + r1·cosθ — at these four angles sin/cos are 0 or ±1, so
-// each of H/V is always exactly one raw axis, never a blend of two).
-export interface VibrationSensorConfig {
-  axialAxis: "x" | "y";
-  angle: 0 | 90 | 180 | 270;
-}
-
-export const DEFAULT_VIBRATION_SENSOR_CONFIG: VibrationSensorConfig = {
-  axialAxis: "y",
-  angle: 90,
-};
-
-export function normalizeVibrationAxes(
-  raw: EngineerVibrationAnalysisPositionData,
-  config: VibrationSensorConfig,
-): EngineerVibrationAnalysisPositionData {
-  const axial = config.axialAxis === "y" ? raw.y : raw.x;
-  const radial1 = config.axialAxis === "y" ? raw.x : raw.y;
-  const radial2 = raw.z;
-  const isNormalQuadrant = config.angle === 90 || config.angle === 270;
-  const horizontal = isNormalQuadrant ? radial1 : radial2;
-  const vertical = isNormalQuadrant ? radial2 : radial1;
-  return { x: horizontal, y: axial, z: vertical };
-}
-
-// Lets the engineer pick, before pressing Get Data, how the sensor was actually
-// held for this point (which axis ran along the pump shaft, and the angle it
-// was clamped at) — shown next to the date picker, not inside the Get Data dialog.
-const VibrationSensorConfigFields = ({
-  sensorConfig,
-  onSensorConfigChange,
-}: {
-  sensorConfig: VibrationSensorConfig;
-  onSensorConfigChange: (patch: Partial<VibrationSensorConfig>) => void;
-}) => {
-  return (
-    <div className="flex gap-2">
-      <Select
-        value={sensorConfig.axialAxis}
-        onValueChange={(value) =>
-          onSensorConfigChange({ axialAxis: value as "x" | "y" })
-        }
-      >
-        <SelectTrigger className="h-9 w-[150px] text-xs">
-          <SelectValue placeholder="Axial" />
-        </SelectTrigger>
-        <SelectContent>
-          <SelectItem value="y">Axial = Y (ปกติ)</SelectItem>
-          <SelectItem value="x">Axial = X (หันขวาง)</SelectItem>
-        </SelectContent>
-      </Select>
-      <Select
-        value={String(sensorConfig.angle)}
-        onValueChange={(value) =>
-          onSensorConfigChange({
-            angle: Number(value) as 0 | 90 | 180 | 270,
-          })
-        }
-      >
-        <SelectTrigger className="h-9 w-[110px] text-xs">
-          <SelectValue placeholder="มุมวาง" />
-        </SelectTrigger>
-        <SelectContent>
-          <SelectItem value="0">θ = 0°</SelectItem>
-          <SelectItem value="90">θ = 90° (ปกติ)</SelectItem>
-          <SelectItem value="180">θ = 180°</SelectItem>
-          <SelectItem value="270">θ = 270°</SelectItem>
-        </SelectContent>
-      </Select>
-    </div>
-  );
-};
-
-interface VibrationDialogProps {
-  position: string;
-  equipmentId: { x_id: string; y_id: string; z_id: string };
-  isOpen: boolean;
-  onOpenChange: (open: boolean) => void;
-  measureData: any[];
-  isFetchingMeasure: boolean;
-  isSubmitting: boolean;
-  isDateSelected: boolean;
-  pickVibeDate: { x: string; y: string; z: string };
-  onPickVibeDateChange: (axis: "x" | "y" | "z", value: string) => void;
-  onGetData: (
-    equipment: { x_id: string; y_id: string; z_id: string },
-    date: { x: string; y: string; z: string },
-    position: string,
-  ) => void;
-  onSelectTrigger: (
-    id: { x_id: string; y_id: string; z_id: string },
-    position: string,
-  ) => void;
-}
-
-const VibrationDialog = ({
-  position,
-  equipmentId,
-  isOpen,
-  onOpenChange,
-  measureData,
-  isFetchingMeasure,
-  isSubmitting,
-  isDateSelected,
-  pickVibeDate,
-  onPickVibeDateChange,
-  onSelectTrigger,
-  onGetData,
-}: VibrationDialogProps) => {
-  return (
-    <Dialog open={isOpen} onOpenChange={onOpenChange}>
-      <DialogTrigger asChild>
-        {!isDateSelected ? (
-          <Button type="button" disabled>
-            Get Data
-          </Button>
-        ) : (
-          <Button
-            type="button"
-            onClick={() => onSelectTrigger(equipmentId, position)}
-            disabled={isFetchingMeasure}
-          >
-            {isFetchingMeasure ? (
-              <>
-                <Spinner className="mr-2 h-4 w-4" />
-                Loading...
-              </>
-            ) : (
-              "Get Data"
-            )}
-          </Button>
-        )}
-      </DialogTrigger>
-      <DialogContent>
-        <DialogHeader>
-          <DialogTitle>Record</DialogTitle>
-          <DialogDescription>
-            Vibration check record from sensor
-          </DialogDescription>
-        </DialogHeader>
-        {/* Selection summary */}
-        <div className="grid grid-cols-3 gap-2 px-1 pb-1">
-          {(["x", "y", "z"] as const).map((axis) => {
-            const labels = { x: "Horizontal X", y: "Axial Y", z: "Vertical Z" };
-            const selected = pickVibeDate[axis];
-            return (
-              <div
-                key={axis}
-                className={`rounded border px-2 py-1.5 text-xs ${
-                  selected
-                    ? "border-blue-400 bg-blue-50 text-blue-700"
-                    : "border-dashed border-muted-foreground/40 text-muted-foreground"
-                }`}
-              >
-                <p className="font-medium">{labels[axis]}</p>
-                <p className="truncate">{selected || "Not selected"}</p>
-              </div>
-            );
-          })}
-        </div>
-
-        <div className="w-full max-h-[700px] overflow-y-auto flex flex-col gap-4">
-          {isFetchingMeasure ? (
-            <div className="flex items-center justify-center py-16">
-              <Spinner className="h-8 w-8" />
-            </div>
-          ) : (
-            <>
-              {/* X Axis */}
-              <Table>
-                <TableHeader>
-                  <header>Horizontal X Axis</header>
-                  <TableRow>
-                    <TableHead className="text-center">Time</TableHead>
-                    <TableHead className="text-center">Value (m/s²)</TableHead>
-                    <TableHead className="text-center">Action</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {measureData && measureData[0]?.length > 0 ? (
-                    measureData[0].map((data: any, index: number) => {
-                      const isSelected = pickVibeDate.x === data.time;
-                      return (
-                        <TableRow
-                          key={index}
-                          className={`text-center ${isSelected ? "bg-blue-50" : ""}`}
-                        >
-                          <TableCell>{data.time}</TableCell>
-                          <TableCell>{data.value}</TableCell>
-                          <TableCell>
-                            <Button
-                              type="button"
-                              variant={isSelected ? "default" : "link"}
-                              size="sm"
-                              onClick={() =>
-                                onPickVibeDateChange("x", data.time)
-                              }
-                            >
-                              {isSelected ? "✓ Selected" : "Select"}
-                            </Button>
-                          </TableCell>
-                        </TableRow>
-                      );
-                    })
-                  ) : (
-                    <TableRow className="text-center">
-                      <TableCell colSpan={3}>No Data</TableCell>
-                    </TableRow>
-                  )}
-                </TableBody>
-              </Table>
-              {/* Y Axis */}
-              <Table>
-                <TableHeader>
-                  <header>Axial Y Axis</header>
-                  <TableRow>
-                    <TableHead className="text-center">Time</TableHead>
-                    <TableHead className="text-center">Value (m/s²)</TableHead>
-                    <TableHead className="text-center">Action</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {measureData && measureData[1]?.length > 0 ? (
-                    measureData[1].map((data: any, index: number) => {
-                      const isSelected = pickVibeDate.y === data.time;
-                      return (
-                        <TableRow
-                          key={index}
-                          className={`text-center ${isSelected ? "bg-blue-50" : ""}`}
-                        >
-                          <TableCell>{data.time}</TableCell>
-                          <TableCell>{data.value}</TableCell>
-                          <TableCell>
-                            <Button
-                              type="button"
-                              variant={isSelected ? "default" : "link"}
-                              size="sm"
-                              onClick={() =>
-                                onPickVibeDateChange("y", data.time)
-                              }
-                            >
-                              {isSelected ? "✓ Selected" : "Select"}
-                            </Button>
-                          </TableCell>
-                        </TableRow>
-                      );
-                    })
-                  ) : (
-                    <TableRow className="text-center">
-                      <TableCell colSpan={3}>No Data</TableCell>
-                    </TableRow>
-                  )}
-                </TableBody>
-              </Table>
-              {/* Z Axis */}
-              <Table>
-                <TableHeader>
-                  <header>Vertical Z Axis</header>
-                  <TableRow>
-                    <TableHead className="text-center">Time</TableHead>
-                    <TableHead className="text-center">Value (m/s²)</TableHead>
-                    <TableHead className="text-center">Action</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {measureData && measureData[2]?.length > 0 ? (
-                    measureData[2].map((data: any, index: number) => {
-                      const isSelected = pickVibeDate.z === data.time;
-                      return (
-                        <TableRow
-                          key={index}
-                          className={`text-center ${isSelected ? "bg-blue-50" : ""}`}
-                        >
-                          <TableCell>{data.time}</TableCell>
-                          <TableCell>{data.value}</TableCell>
-                          <TableCell>
-                            <Button
-                              type="button"
-                              variant={isSelected ? "default" : "link"}
-                              size="sm"
-                              onClick={() =>
-                                onPickVibeDateChange("z", data.time)
-                              }
-                            >
-                              {isSelected ? "✓ Selected" : "Select"}
-                            </Button>
-                          </TableCell>
-                        </TableRow>
-                      );
-                    })
-                  ) : (
-                    <TableRow className="text-center">
-                      <TableCell colSpan={3}>No Data</TableCell>
-                    </TableRow>
-                  )}
-                </TableBody>
-              </Table>
-            </>
-          )}
-        </div>
-        <DialogFooter className="w-full flex justify-between">
-          <Button
-            type="button"
-            disabled={isSubmitting}
-            onClick={() =>
-              onGetData(
-                equipmentId,
-                { x: pickVibeDate.x, y: pickVibeDate.y, z: pickVibeDate.z },
-                position,
-              )
-            }
-          >
-            {isSubmitting ? (
-              <>
-                <Spinner className="mr-2 h-4 w-4" />
-                Loading...
-              </>
-            ) : (
-              "Submit"
-            )}
-          </Button>
-          <DialogClose asChild>
-            <Button type="button">Close</Button>
-          </DialogClose>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
-  );
-};
-
-const POSITIONS = ["pump_nde", "pump_de", "motor_nde", "motor_de"] as const;
-type Position = (typeof POSITIONS)[number];
-
-const POSITION_LABELS: Record<Position, string> = {
-  pump_nde: "Pump PE (NDE)",
-  pump_de: "Pump CE (DE)",
-  motor_nde: "Motor NDE",
-  motor_de: "Motor DE",
-};
-
 export interface VibrationCheckSectionProps {
   /** Fired whenever the computed Horizontal/Vertical/Axial data changes, so a
    * parent (e.g. the engineer report form) can read it when it submits. */
@@ -580,11 +232,14 @@ export interface VibrationCheckSectionProps {
   ) => void;
   /** Previously saved check (from an existing report) to auto-load graphs/values for on mount. */
   savedVibeData?: Partial<EngineerReportCheckVibe> | null;
+  /** Fired whenever a point's sensor placement changes, so the report can save it. */
+  onSensorConfigChange?: (configs: Record<Position, VibrationSensorConfig>) => void;
 }
 
 export function VibrationCheckSection({
   onVibrationAnalysisDataChange,
   savedVibeData,
+  onSensorConfigChange,
 }: VibrationCheckSectionProps) {
   const getEquipmentFromMars = useGetEquipmentFromMars();
   const getAllMeasureDataFromMars = useGetAllMeasureDataFromMars();
@@ -618,7 +273,7 @@ export function VibrationCheckSection({
     motor_de: null,
   });
   const [vibrationSensorConfig, setVibrationSensorConfig] = useState<
-    Record<string, VibrationSensorConfig>
+    Record<Position, VibrationSensorConfig>
   >({
     pump_nde: { ...DEFAULT_VIBRATION_SENSOR_CONFIG },
     pump_de: { ...DEFAULT_VIBRATION_SENSOR_CONFIG },
@@ -626,7 +281,7 @@ export function VibrationCheckSection({
     motor_de: { ...DEFAULT_VIBRATION_SENSOR_CONFIG },
   });
   const updateVibrationSensorConfig = (
-    position: string,
+    position: Position,
     patch: Partial<VibrationSensorConfig>,
   ) => {
     setVibrationSensorConfig((prev) => ({
@@ -634,12 +289,6 @@ export function VibrationCheckSection({
       [position]: { ...prev[position], ...patch },
     }));
   };
-  const [openDatePicker, setOpenDatePicker] = useState<any>({
-    pump_nde: false,
-    pump_de: false,
-    motor_nde: false,
-    motor_de: false,
-  });
   const [pickDate, setPickDate] = useState<any>({
     pump_nde: "",
     pump_de: "",
@@ -661,6 +310,28 @@ export function VibrationCheckSection({
     motor_de: false,
   });
   const [isAutoLoadingVibe, setIsAutoLoadingVibe] = useState(false);
+  // Shown inside the point dialog so a failed request is never silent.
+  const [measureError, setMeasureError] = useState<Record<string, string | null>>({});
+  const [analysisError, setAnalysisError] = useState<Record<string, string | null>>({});
+  const [activePosition, setActivePosition] = useState<Position | null>(null);
+
+  // Placement saved with an existing report (old reports without it = default Y / 90°).
+  useEffect(() => {
+    if (!savedVibeData?.check_id) return;
+    setVibrationSensorConfig({
+      pump_nde: readSavedSensorConfig(savedVibeData, "pump_nde"),
+      pump_de: readSavedSensorConfig(savedVibeData, "pump_de"),
+      motor_nde: readSavedSensorConfig(savedVibeData, "motor_nde"),
+      motor_de: readSavedSensorConfig(savedVibeData, "motor_de"),
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [savedVibeData?.check_id]);
+
+  // Let the report form know the placement so it is saved with the report.
+  useEffect(() => {
+    onSensorConfigChange?.(vibrationSensorConfig);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [vibrationSensorConfig]);
 
   // Notify the parent (report form, if any) whenever the computed values change.
   useEffect(() => {
@@ -678,6 +349,7 @@ export function VibrationCheckSection({
       ...prev,
       [datePickerKey]: formattedDateTime,
     }));
+    return formattedDateTime;
   };
 
   const tomorrow = new Date();
@@ -690,13 +362,14 @@ export function VibrationCheckSection({
   const handleSelectCordinate = (
     id: { x_id: string; y_id: string; z_id: string },
     position: string,
+    startTime: string = pickDate[position],
   ) => {
     const data_out = [
       {
         node_code: "",
         node_id: id.x_id,
         data_index: 20,
-        start_time: pickDate[position],
+        start_time: startTime,
         end_time: formattedTomorrowDateTime,
         page_index: 1,
         page_size: 1000,
@@ -705,7 +378,7 @@ export function VibrationCheckSection({
         node_code: "",
         node_id: id.y_id,
         data_index: 20,
-        start_time: pickDate[`${position}`],
+        start_time: startTime,
         end_time: formattedTomorrowDateTime,
         page_index: 1,
         page_size: 1000,
@@ -714,16 +387,29 @@ export function VibrationCheckSection({
         node_code: "",
         node_id: id.z_id,
         data_index: 20,
-        start_time: pickDate[`${position}`],
+        start_time: startTime,
         end_time: formattedTomorrowDateTime,
         page_index: 1,
         page_size: 1000,
       },
     ];
     setFetchingMeasurePosition(position);
+    setMeasureError((prev) => ({ ...prev, [position]: null }));
+    setMARSMeasureData((prev) => ({ ...prev, [position]: undefined }));
     getAllMeasureDataFromMars.mutate(data_out, {
       onSuccess: (data) => {
+        // Expected [x[], y[], z[]]; anything else is reported instead of showing an empty list.
+        if (!Array.isArray(data) || data.length < 3) {
+          setMeasureError((prev) => ({
+            ...prev,
+            [position]: "MARS ส่งข้อมูลกลับมาในรูปแบบที่ไม่รู้จัก",
+          }));
+          return;
+        }
         setMARSMeasureData((prev) => ({ ...prev, [position]: data }));
+      },
+      onError: (err) => {
+        setMeasureError((prev) => ({ ...prev, [position]: requestErrorMessage(err) }));
       },
       onSettled: () => {
         setFetchingMeasurePosition((current) =>
@@ -757,11 +443,13 @@ export function VibrationCheckSection({
       data_index: 20,
       time: vibration_point.z,
     });
+    setAnalysisError((prev) => ({ ...prev, [position]: null }));
     getAnalysisData.mutate(data_out, {
       onSuccess: (data) => {
         const normalized = normalizeVibrationAxes(
           data,
-          vibrationSensorConfig[position] ?? DEFAULT_VIBRATION_SENSOR_CONFIG,
+          vibrationSensorConfig[position as Position] ??
+            DEFAULT_VIBRATION_SENSOR_CONFIG,
         );
         setVibrationAnalysisData((prev) => ({
           ...prev,
@@ -769,8 +457,9 @@ export function VibrationCheckSection({
         }));
         setDialogOpen((prev: any) => ({ ...prev, [position]: false }));
       },
-      onError: () => {
-        setDialogOpen((prev: any) => ({ ...prev, [position]: false }));
+      onError: (err) => {
+        // Keep the dialog open so the user sees why and can pick other records.
+        setAnalysisError((prev) => ({ ...prev, [position]: requestErrorMessage(err) }));
       },
     });
   };
@@ -855,32 +544,32 @@ export function VibrationCheckSection({
 
     Promise.all(
       toFetch.map(({ position, x, y, z }) => {
+        // Saved times are per plane (already swapped); MARS needs them per raw sensor node.
+        const config = readSavedSensorConfig(vd, position as Position);
+        const raw = savedPlaneTimesToRawTimes(config, { x, y, z });
         const payload = [
           {
             node_code: "",
             node_id: MARSEquipmentData.x_id,
             data_index: 20,
-            time: x as string,
+            time: raw.x,
           },
           {
             node_code: "",
             node_id: MARSEquipmentData.y_id,
             data_index: 20,
-            time: y as string,
+            time: raw.y,
           },
           {
             node_code: "",
             node_id: MARSEquipmentData.z_id,
             data_index: 20,
-            time: z as string,
+            time: raw.z,
           },
         ];
         return getAnalysisDataApi(payload).then((data) => ({
           position,
-          data: normalizeVibrationAxes(
-            data,
-            vibrationSensorConfig[position] ?? DEFAULT_VIBRATION_SENSOR_CONFIG,
-          ),
+          data: normalizeVibrationAxes(data, config),
         }));
       }),
     )
@@ -917,108 +606,22 @@ export function VibrationCheckSection({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [MARSEquipmentData.x_id, savedVibeData?.check_id]);
 
-  const renderPoint = (position: Position) => (
-    <div key={position}>
-      {MARSEquipmentData !== null && (
-        <div className="w-full flex flex-col gap-4">
-          <div className="w-full flex flex-col gap-4 items-start justify-start">
-            <Label htmlFor="date">{POSITION_LABELS[position]}</Label>
-            <div className="w-full flex gap-2">
-              <Popover
-                open={openDatePicker[position]}
-                onOpenChange={(open) =>
-                  setOpenDatePicker({
-                    ...openDatePicker,
-                    [position]: open,
-                  })
-                }
-              >
-                <PopoverTrigger asChild>
-                  <Button
-                    variant="outline"
-                    id="date"
-                    className="w-full justify-between font-normal"
-                  >
-                    {pickDate[position]
-                      ? new Date(pickDate[position]).toLocaleDateString(
-                          "en-GB",
-                        )
-                      : "Select date"}
-                    <ChevronDownIcon />
-                  </Button>
-                </PopoverTrigger>
-                <PopoverContent
-                  className="bg-white overflow-hidden p-2"
-                  align="start"
-                >
-                  <Calendar
-                    mode="single"
-                    className="w-full"
-                    selected={new Date(pickDate[position] ?? "")}
-                    captionLayout="dropdown"
-                    onSelect={(date: any) => {
-                      handleDatePickFormatChange(date, position);
-                      setOpenDatePicker({
-                        ...openDatePicker,
-                        [position]: false,
-                      });
-                    }}
-                  />
-                </PopoverContent>
-              </Popover>
-              <VibrationSensorConfigFields
-                sensorConfig={vibrationSensorConfig[position]}
-                onSensorConfigChange={(patch) =>
-                  updateVibrationSensorConfig(position, patch)
-                }
-              />
-              <VibrationDialog
-                position={position}
-                equipmentId={MARSEquipmentData}
-                isOpen={dialogOpen[position]}
-                onOpenChange={(open) =>
-                  setDialogOpen({ ...dialogOpen, [position]: open })
-                }
-                measureData={MARSMeasureData[position]}
-                isFetchingMeasure={
-                  getAllMeasureDataFromMars.isPending &&
-                  fetchingMeasurePosition === position
-                }
-                isSubmitting={getAnalysisData.isPending}
-                isDateSelected={pickDate[position] !== ""}
-                pickVibeDate={pickVibeDate[position]}
-                onPickVibeDateChange={(axis, value) =>
-                  setPickVibeDate((prev) => ({
-                    ...prev,
-                    [position]: {
-                      ...prev[position],
-                      [axis]: value,
-                    },
-                  }))
-                }
-                onSelectTrigger={handleSelectCordinate}
-                onGetData={handleGetVibrationData}
-              />
-            </div>
-          </div>
-          {vibrationAnalysisData[position] && (
-            <Collapsible>
-              <CollapsibleTrigger className="w-full border-y-2 py-2 hover:bg-secondary/50 data-[state=open]:bg-secondary/50">
-                Vibration Graphs
-              </CollapsibleTrigger>
-              <CollapsibleContent className="border-b-2 pb-12">
-                <VibrationGraphs
-                  data={vibrationAnalysisData[position]!}
-                  selectedAxes={selectedVibAxes[position]}
-                  onToggleAxis={(axis) => handleToggleVibAxis(position, axis)}
-                />
-              </CollapsibleContent>
-            </Collapsible>
-          )}
-        </div>
-      )}
-    </div>
+  const loaded = POSITIONS.reduce(
+    (acc, p) => ({ ...acc, [p]: !!vibrationAnalysisData[p] }),
+    {} as Record<Position, boolean>,
   );
+
+  // Clicking a point on the drawing selects it and opens its placement dialog.
+  const openPoint = (position: Position) => {
+    setActivePosition(position);
+    setDialogOpen((prev: any) => ({ ...prev, [position]: true }));
+  };
+
+  const activeData = activePosition ? vibrationAnalysisData[activePosition] : null;
+  const activeConfig = activePosition
+    ? vibrationSensorConfig[activePosition] ?? DEFAULT_VIBRATION_SENSOR_CONFIG
+    : DEFAULT_VIBRATION_SENSOR_CONFIG;
+  const activeMapping = getAxisMapping(activeConfig);
 
   return (
     <FormBox field="Vibration Check">
@@ -1029,10 +632,99 @@ export function VibrationCheckSection({
             Loading vibration data...
           </div>
         )}
-        {renderPoint("pump_nde")}
-        {renderPoint("pump_de")}
-        {renderPoint("motor_de")}
-        {renderPoint("motor_nde")}
+
+        <PumpTrainDiagram
+          activePosition={activePosition}
+          loaded={loaded}
+          configs={vibrationSensorConfig}
+          onSelect={openPoint}
+        />
+
+        {/* point list: view a point's graphs, or set it up */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+          {DIAGRAM_POINTS.map((p) => {
+            const isActive = activePosition === p.position;
+            const isLoaded = loaded[p.position];
+            const color = isLoaded
+              ? POINT_COLORS.loaded
+              : isActive
+                ? POINT_COLORS.active
+                : POINT_COLORS.empty;
+            return (
+              <div
+                key={p.position}
+                className={`flex items-center gap-2 rounded-lg px-2.5 py-2 ${
+                  isActive ? "border-2 border-[#1d5fd6] bg-[#f5f8ff]" : "border"
+                }`}
+              >
+                <button
+                  type="button"
+                  className="flex flex-1 min-w-0 items-center gap-2 text-left"
+                  onClick={() => setActivePosition(p.position)}
+                >
+                  <span
+                    className="flex-none w-6 h-6 rounded-full text-white text-xs font-bold flex items-center justify-center"
+                    style={{ background: color }}
+                  >
+                    {p.badge}
+                  </span>
+                  <span className="flex flex-col min-w-0">
+                    <span className="text-sm font-semibold truncate">
+                      {POSITION_LABELS[p.position]}
+                    </span>
+                    <span className="text-xs text-muted-foreground truncate">
+                      {isLoaded
+                        ? formatSensorConfig(vibrationSensorConfig[p.position])
+                        : "ยังไม่มีข้อมูล"}
+                    </span>
+                  </span>
+                </button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => openPoint(p.position)}
+                >
+                  {isLoaded ? "แก้ไข" : "ตั้งค่า"}
+                </Button>
+              </div>
+            );
+          })}
+        </div>
+
+        {/* graphs of the selected point */}
+        {activePosition && activeData ? (
+          <div className="flex flex-col gap-2 rounded-lg border p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="font-semibold">
+                {POSITION_LABELS[activePosition]} · Vibration graphs
+              </span>
+              <span className="flex flex-wrap items-center gap-2 text-xs">
+                <span className="rounded-full bg-muted px-2.5 py-1">
+                  {formatSensorConfig(activeConfig)}
+                </span>
+                {isAxisSwapped(activeConfig) && (
+                  <span className="rounded-full bg-[#fff4e5] px-2.5 py-1 font-medium text-[#8a4b08]">
+                    สลับแกนแล้ว · H←{activeMapping.horizontal.toUpperCase()} A←
+                    {activeMapping.axial.toUpperCase()} V←
+                    {activeMapping.vertical.toUpperCase()}
+                  </span>
+                )}
+              </span>
+            </div>
+            <VibrationGraphs
+              data={activeData}
+              selectedAxes={selectedVibAxes[activePosition]}
+              onToggleAxis={(axis) => handleToggleVibAxis(activePosition, axis)}
+            />
+          </div>
+        ) : (
+          <div className="rounded-lg border border-dashed px-4 py-6 text-center text-sm text-muted-foreground">
+            {activePosition
+              ? `ยังไม่มีข้อมูล Vibration สำหรับ ${POSITION_LABELS[activePosition]} — กด "ตั้งค่า" เพื่อเลือกการวาง Sensor และดึงข้อมูล`
+              : "คลิกจุดวัดบนภาพ เลือกการวาง Sensor แล้วกด Get data — กราฟและตารางจะแสดงตาม Horizontal / Axial / Vertical ที่สลับแกนให้แล้ว"}
+          </div>
+        )}
 
         <div className="w-full flex md:flex-row flex-col gap-4 py-4">
           <VibrationSummaryTable
@@ -1051,8 +743,69 @@ export function VibrationCheckSection({
           />
         </div>
       </div>
+
+      {activePosition && (
+        <VibrationPointDialog
+          open={!!dialogOpen[activePosition]}
+          onOpenChange={(open) =>
+            setDialogOpen((prev: any) => ({ ...prev, [activePosition]: open }))
+          }
+          position={activePosition}
+          config={activeConfig}
+          onConfigChange={(config) => updateVibrationSensorConfig(activePosition, config)}
+          pickDate={pickDate[activePosition]}
+          onPickDate={(date) => {
+            const formatted = handleDatePickFormatChange(date, activePosition);
+            setPickVibeDate((prev) => ({
+              ...prev,
+              [activePosition]: { x: "", y: "", z: "" },
+            }));
+            handleSelectCordinate(MARSEquipmentData, activePosition, formatted);
+          }}
+          onRequestMeasure={() =>
+            handleSelectCordinate(MARSEquipmentData, activePosition)
+          }
+          measureData={MARSMeasureData[activePosition]}
+          isFetchingMeasure={
+            getAllMeasureDataFromMars.isPending &&
+            fetchingMeasurePosition === activePosition
+          }
+          measureError={measureError[activePosition]}
+          equipmentReady={!!MARSEquipmentData.x_id}
+          analysisError={analysisError[activePosition]}
+          pickVibeDate={pickVibeDate[activePosition]}
+          onPickVibeDateChange={(axis, value) =>
+            setPickVibeDate((prev) => ({
+              ...prev,
+              [activePosition]: { ...prev[activePosition], [axis]: value },
+            }))
+          }
+          isSubmitting={getAnalysisData.isPending}
+          onGetData={() =>
+            handleGetVibrationData(
+              MARSEquipmentData,
+              pickVibeDate[activePosition],
+              activePosition,
+            )
+          }
+        />
+      )}
     </FormBox>
   );
+}
+
+/** Readable message from an axios / fetch error (backend sends { error }). */
+function requestErrorMessage(err: unknown): string {
+  if (err && typeof err === "object") {
+    const res = (err as { response?: { status?: number; data?: unknown } }).response;
+    const data = res?.data;
+    if (data && typeof data === "object" && "error" in data) {
+      return String((data as { error: unknown }).error);
+    }
+    if (res?.status) return `HTTP ${res.status}`;
+    if ("message" in err) return String((err as { message: unknown }).message);
+  }
+  return "ไม่ทราบสาเหตุ";
 }
 
 function VibrationSummaryTable({

@@ -183,6 +183,18 @@ class EngineerReportCheckVibration(models.Model):
     temp_motor_nde = models.TextField(max_length=50, blank=True, null=True)
     temp_motor_de = models.TextField(max_length=50, blank=True, null=True)
     env_vibration = models.TextField(max_length=50, blank=True, null=True)
+    # Sensor placement per point (chosen in the Vibration Check dialog).
+    # axial_axis: which raw sensor axis ran along the shaft ('x' or 'y');
+    # sensor_angle: θ around the shaft on the pump end view (0 / 90 / 180 / 270).
+    # Null on reports made before this existed = default (axial 'y', 90°).
+    pump_nde_axial_axis = models.CharField(max_length=1, blank=True, null=True)
+    pump_nde_sensor_angle = models.IntegerField(blank=True, null=True)
+    pump_de_axial_axis = models.CharField(max_length=1, blank=True, null=True)
+    pump_de_sensor_angle = models.IntegerField(blank=True, null=True)
+    motor_nde_axial_axis = models.CharField(max_length=1, blank=True, null=True)
+    motor_nde_sensor_angle = models.IntegerField(blank=True, null=True)
+    motor_de_axial_axis = models.CharField(max_length=1, blank=True, null=True)
+    motor_de_sensor_angle = models.IntegerField(blank=True, null=True)
     
     class Meta:
         db_table = 'tbl_engineer_report_check_vibration'
