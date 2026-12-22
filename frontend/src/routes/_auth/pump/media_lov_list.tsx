@@ -41,7 +41,7 @@ const MediaTable = () => {
       },
       label: "Name",
       cell: ({ row }) => {
-        return <div className="pl-4">{row.getValue("media_name")}</div>;
+        return <div>{row.getValue("media_name")}</div>;
       },
     },
     {
@@ -133,7 +133,7 @@ const MediaTable = () => {
           month: "2-digit",
           year: "numeric",
         });
-        return <div className="pl-4">{dateFormatted}</div>;
+        return <div>{dateFormatted}</div>;
       },
     },
     {
@@ -151,7 +151,7 @@ const MediaTable = () => {
       },
       label: "Created by",
       cell: ({ row }) => (
-        <div className="pl-4">{row.getValue("created_by")}</div>
+        <div>{row.getValue("created_by")}</div>
       ),
     },
     {
@@ -175,7 +175,7 @@ const MediaTable = () => {
           month: "2-digit",
           year: "numeric",
         });
-        return <div className="pl-4">{dateFormatted}</div>;
+        return <div>{dateFormatted}</div>;
       },
     },
     {
@@ -193,7 +193,7 @@ const MediaTable = () => {
       },
       label: "Updated by",
       cell: ({ row }) => (
-        <div className="pl-4">{row.getValue("updated_by")}</div>
+        <div>{row.getValue("updated_by")}</div>
       ),
     },
     {
@@ -237,7 +237,7 @@ const MediaTable = () => {
           </Link>
         </div>
       </div>
-      <Card className="px-6 w-full max-w-full overflow-x-hidden">
+      <Card className="p-6 w-full max-w-full overflow-x-hidden">
         {data ? (
           <DataTable data={data} columns={columns} search={"media_name"} />
         ) : (

@@ -1,3 +1,6 @@
+import { NumberField } from "@/components/form/fields";
+import { FormSection } from "@/components/form/FormSection";
+import { FormLoader } from "@/components/common/FormLoader";
 import { createFileRoute } from "@tanstack/react-router";
 import {
   Collapsible,
@@ -39,7 +42,6 @@ import { Link } from "@tanstack/react-router";
 import { z } from "zod";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { Input } from "@/components/ui/input";
 import { FormBox } from "@/components/common/FormBox";
 import {
   MeasurementField,
@@ -51,14 +53,7 @@ import { PlusCircle } from "lucide-react";
 import { ComboboxItemProps } from "@/components/common/ComboBox";
 
 import toast from "react-hot-toast";
-import {
-  Form,
-  FormControl,
-  FormField,
-  FormItem,
-  FormLabel,
-  FormMessage,
-} from "@/components/ui/form";
+import { Form, FormField } from "@/components/ui/form";
 import { useGetAllUnitLOVData, useGetAllPumpLOVData } from "@/hook/pump/pump";
 import { useGetCalPumpData } from "@/hook/factory_curve/factory_curve";
 import { HeadFlowGraph } from "@/components/chart/HeadFlowGraph";
@@ -136,9 +131,12 @@ function ReportEdit() {
     motor_de: null,
   });
 
-  const { data: pumpLOVResponse } = useGetAllPumpLOVData();
-  const { data: pumpUnitLOVResponse } = useGetAllUnitLOVData();
-  const { data: reportCheckData } = useGetEngineerReportCheckData(id);
+  const pumpLOVResponseQuery = useGetAllPumpLOVData();
+  const { data: pumpLOVResponse } = pumpLOVResponseQuery;
+  const pumpUnitLOVResponseQuery = useGetAllUnitLOVData();
+  const { data: pumpUnitLOVResponse } = pumpUnitLOVResponseQuery;
+  const reportCheckDataQuery = useGetEngineerReportCheckData(id);
+  const { data: reportCheckData } = reportCheckDataQuery;
 
   // Same factory-curve chart as the generated PDF report (pump_detail.tsx
   // uses the same /factory-curve/cal call) — shown at the top of the
@@ -860,6 +858,7 @@ function ReportEdit() {
           Back
         </Link>
       </div>
+      <FormLoader items={[{ label: "Report data", query: reportCheckDataQuery }, { label: "Pump LOV list", query: pumpLOVResponseQuery }, { label: "Unit list", query: pumpUnitLOVResponseQuery }]} sections={3} rows={6}>
       <Card className="w-full mt-5">
         <CardContent>
           <Form {...engineerReportCheckCalForm}>
@@ -1361,115 +1360,58 @@ function ReportEdit() {
                     savedVibeData={reportCheckData?.data_vibe}
                     onSensorConfigChange={setVibrationSensorConfigs}
                   />
-                  <FormBox field="Vibration - Temperature & Environment">
-                      <FormField
+                  <div className="mt-4 overflow-hidden rounded-xl border border-border/70 bg-card text-foreground shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
+                    <FormSection
+                      first
+                      title="Vibration – Temperature & Environment"
+                      description="Bearing housing temperatures taken during the vibration run."
+                      control={engineerReportCheckVibrationForm.control}
+                      fields={["temp_pump_de", "temp_pump_nde", "env_vibration", "temp_motor_de", "temp_motor_nde"]}
+                    >
+                      <NumberField
                         control={engineerReportCheckVibrationForm.control}
                         name="temp_pump_de"
-                        render={({ field: field }) => (
-                          <FormItem>
-                            <div className="w-full flex items-center">
-                              <FormLabel className="w-32 lg:w-44">
-                                Pump DE temp. (°C)
-                              </FormLabel>
-                              <FormControl className="w-full">
-                                <Input
-                                  placeholder="Pump drive end temperature"
-                                  {...field}
-                                  value={field.value || ""} // Ensure the value is never undefined
-                                />
-                              </FormControl>
-                            </div>
-                            <FormMessage />
-                          </FormItem>
-                        )}
+                        label="Pump DE"
+                        unit="°C"
+                        placeholder="e.g. 65"
+                        help="Pump drive end bearing"
                       />
-                      <FormField
+                      <NumberField
                         control={engineerReportCheckVibrationForm.control}
                         name="temp_pump_nde"
-                        render={({ field: field }) => (
-                          <FormItem>
-                            <div className="w-full flex items-center">
-                              <FormLabel className="w-32 lg:w-44">
-                                Pump NDE temp. (°C)
-                              </FormLabel>
-                              <FormControl className="w-full">
-                                <Input
-                                  placeholder="Pump non-drive end temperature"
-                                  {...field}
-                                  value={field.value || ""} // Ensure the value is never undefined
-                                />
-                              </FormControl>
-                            </div>
-                            <FormMessage />
-                          </FormItem>
-                        )}
+                        label="Pump NDE"
+                        unit="°C"
+                        placeholder="e.g. 65"
+                        help="Pump non-drive end bearing"
                       />
-                      <FormField
-                        control={engineerReportCheckVibrationForm.control}
-                        name="temp_motor_de"
-                        render={({ field: field }) => (
-                          <FormItem>
-                            <div className="w-full flex items-center">
-                              <FormLabel className="w-32 lg:w-44">
-                                Motor DE temp. (°C)
-                              </FormLabel>
-                              <FormControl className="w-full">
-                                <Input
-                                  placeholder="Motor drive end temperature"
-                                  {...field}
-                                  value={field.value || ""} // Ensure the value is never undefined
-                                />
-                              </FormControl>
-                            </div>
-                            <FormMessage />
-                          </FormItem>
-                        )}
-                      />
-                      <FormField
-                        control={engineerReportCheckVibrationForm.control}
-                        name="temp_motor_nde"
-                        render={({ field: field }) => (
-                          <FormItem>
-                            <div className="w-full flex items-center">
-                              <FormLabel className="w-32 lg:w-44">
-                                Motor NDE temp. (°C)
-                              </FormLabel>
-                              <FormControl className="w-full">
-                                <Input
-                                  placeholder="Motor non-drive end temperature"
-                                  {...field}
-                                  value={field.value || ""} // Ensure the value is never undefined
-                                />
-                              </FormControl>
-                            </div>
-                            <FormMessage />
-                          </FormItem>
-                        )}
-                      />
-                      <FormField
+                      <NumberField
                         control={engineerReportCheckVibrationForm.control}
                         name="env_vibration"
-                        render={({ field: field }) => (
-                          <FormItem>
-                            <div className="w-full flex items-center">
-                              <FormLabel className="w-32 lg:w-44">
-                                Environmental Vibration (mm/s)
-                              </FormLabel>
-                              <FormControl className="w-full">
-                                <Input
-                                  placeholder="Environmental Vibration"
-                                  {...field}
-                                  value={field.value || ""} // Ensure the value is never undefined
-                                />
-                              </FormControl>
-                            </div>
-                            <FormMessage />
-                          </FormItem>
-                        )}
+                        label="Environmental vibration"
+                        unit="mm/s"
+                        placeholder="e.g. 0.5"
+                        help="Base / floor, pump off"
                       />
-                  </FormBox>
+                      <NumberField
+                        control={engineerReportCheckVibrationForm.control}
+                        name="temp_motor_de"
+                        label="Motor DE"
+                        unit="°C"
+                        placeholder="e.g. 70"
+                        help="Motor drive end bearing"
+                      />
+                      <NumberField
+                        control={engineerReportCheckVibrationForm.control}
+                        name="temp_motor_nde"
+                        label="Motor NDE"
+                        unit="°C"
+                        placeholder="e.g. 70"
+                        help="Motor non-drive end bearing"
+                      />
+                    </FormSection>
+                  </div>
                 </div>
-                <div className="w-full flex align-center justify-between">
+                <div className="mt-3 w-full flex align-center justify-between">
                   <Button size="sm" className="w-32 gap-2" type="submit">
                     <PlusCircle className="h-3.5 w-3.5" />
                     <span>Submit</span>
@@ -2515,6 +2457,7 @@ function ReportEdit() {
           </Form>
         </CardContent>
       </Card>
+      </FormLoader>
     </div>
   );
 }

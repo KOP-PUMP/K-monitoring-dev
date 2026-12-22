@@ -1,798 +1,321 @@
-import { createFileRoute } from "@tanstack/react-router";
+import * as React from "react";
+import { createFileRoute, useSearch } from "@tanstack/react-router";
+import { z } from "zod";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { z } from "zod";
-import { useSearch } from "@tanstack/react-router";
+import { AlertCircle, Building2, Loader2, Mail, Phone, Search, Smartphone, UserRound, X } from "lucide-react";
+
 import { Button } from "@/components/ui/button";
+import { EditPage } from "@/components/form/EditPage";
+import { FormSection } from "@/components/form/FormSection";
+import { SelectField, TextField } from "@/components/form/fields";
+import { controlBox, lastUpdated } from "@/components/form/utils";
+import { CompanyOutSchema } from "@/validators/user";
+import { useGetAllProvince } from "@/hook/dropdown";
 import {
-  Form,
-  FormControl,
-  FormDescription,
-  FormField,
-  FormItem,
-  FormLabel,
-  FormMessage,
-} from "@/components/ui/form";
-import { Label } from "@/components/ui/label";
-import { Combobox, ComboboxItemProps } from "@/components/common/ComboBox";
-import {
-  Sheet,
-  SheetClose,
-  SheetContent,
-  SheetDescription,
-  SheetFooter,
-  SheetHeader,
-  SheetTitle,
-  SheetTrigger,
-} from "@/components/ui/sheet";
-import {
-  Accordion,
-  AccordionContent,
-  AccordionItem,
-  AccordionTrigger,
-} from "@/components/ui/accordion";
-import { Input } from "@/components/ui/input";
-import { CompanyOutSchema, ContactOutSchema } from "@/validators/user";
-import { useSettings } from "@/lib/settings";
-import { FormBox } from "@/components/common/FormBox";
-import { Card, CardContent, CardFooter } from "@/components/ui/card";
-import {CircleX, PlusCircle, Search } from "lucide-react";
-import { Link } from "@tanstack/react-router";
-import { useEffect } from "react";
-import {
+  useCreateCompany,
+  useGetCompanyDetailByCode,
   useGetPECCompanyDetail,
   useGetPECContactDetail,
-  useCreateCompany,
-  useUpdateCompany,
-  useGetCompanyDetailByCode,
 } from "@/hook/users/company";
-import { useGetAllProvince } from "@/hook/dropdown";
-import { useState } from "react";
-import { toast } from "react-hot-toast";
-import {
-  CompaniesResponse,
-  ContactPersonResponse,
-} from "@/types/users/company";
+import { CompaniesResponse, ContactPersonResponse } from "@/types/users/company";
+
+type CompanyForm = z.infer<typeof CompanyOutSchema>;
+
+const GEOGRAPHY: Record<string, { th: string; en: string }> = {
+  "1": { th: "ภาคเหนือ", en: "Northern" },
+  "2": { th: "ภาคกลาง", en: "Central" },
+  "3": { th: "ภาคตะวันออกเฉียงเหนือ", en: "Northeastern" },
+  "4": { th: "ภาคตะวันตก", en: "Western" },
+  "5": { th: "ภาคตะวันออก", en: "Eastern" },
+  "6": { th: "ภาคใต้", en: "Southern" },
+};
+
+const LABELS: Record<string, string> = {
+  customer_code: "Company code",
+  company_name_en: "Company name (EN)",
+  company_name_th: "Company name (TH)",
+  address_en: "Address (EN)",
+  address_th: "Address (TH)",
+  province: "Province",
+  sales_area: "Sales area",
+};
+
+const EMPTY: CompanyForm = {
+  customer_code: "",
+  company_name_en: "",
+  company_name_th: "",
+  address_en: "",
+  address_th: "",
+  province: "",
+  sales_area: "",
+};
+
+const PEC_FIELDS = ["customer_code", "company_name_en", "company_name_th", "address_en", "address_th"] as const;
 
 function CompanyEdit() {
-  const [pecCompanyData, setPecCompanyData] = useState<CompaniesResponse>();
-  const [pecContactData, setPecContactData] = useState<ContactPersonResponse>();
-  const [companyCode, setCompanyCode] = useState<string>("");
-  const [isCLearClick, setClearClick] = useState<boolean>(false);
-  const [provinceData, setProvinceData] = useState<ComboboxItemProps[]>([]);
   const { code } = useSearch({ from: "/_auth/users/company_edit" });
-  const { data: provinceNames } = useGetAllProvince();
-  const { data: contactData } = useGetPECContactDetail(
-    companyCode || code || ""
-  );
-  const { data: companyData } = useGetPECCompanyDetail(companyCode);
-  const { data: companyDetail } = useGetCompanyDetailByCode(code || "");
-  const { showDescriptions } = useSettings();
-  const localstorage = window.localStorage.getItem("user");
-  const userData = localstorage ? JSON.parse(localstorage).user : null;
-  const geographic: { [key: string]: { th: string; en: string } } = {
-    "1": { th: "ภาคเหนือ", en: "Northern" },
-    "2": { th: "ภาคกลาง", en: "Central" },
-    "3": { th: "ภาคตะวันออกเฉียงเหนือ", en: "Northeastern" },
-    "4": { th: "ภาคตะวันตก", en: "Western" },
-    "5": { th: "ภาคตะวันออก", en: "Eastern" },
-    "6": { th: "ภาคใต้", en: "Southern" },
-  };
-  // Company form setup
-  const CompanyForm = useForm<z.infer<typeof CompanyOutSchema>>({
+  const isNew = !code;
+  const userEmail = React.useMemo(() => {
+    const raw = window.localStorage.getItem("user");
+    return raw ? JSON.parse(raw)?.user?.user_email : undefined;
+  }, []);
+
+  const form = useForm<CompanyForm>({
     resolver: zodResolver(CompanyOutSchema),
-    defaultValues: {
-      customer_code: "",
-      company_name_en: "",
-      company_name_th: "",
-      address_en: "",
-      address_th: "",
-      province: "",
-      sales_area: "",
-    },
+    defaultValues: EMPTY,
   });
 
-  const ContactForm = useForm<z.infer<typeof ContactOutSchema>>({
-    resolver: zodResolver(ContactOutSchema),
-  });
+  // Existing company (view mode)
+  const companyQuery = useGetCompanyDetailByCode(code || "");
+  const company = code ? (companyQuery.data as CompaniesResponse | undefined) : undefined;
+  React.useEffect(() => {
+    if (!code || !company) return;
+    form.reset({
+      ...EMPTY,
+      ...Object.fromEntries(Object.keys(EMPTY).map((k) => [k, (company as unknown as Record<string, unknown>)[k] ?? ""])),
+    } as CompanyForm);
+  }, [code, company, form]);
 
-  useEffect(() => {
-    if (pecCompanyData && !isCLearClick) {
-      CompanyForm.reset({
-        customer_code: pecCompanyData?.customer_code,
-        company_name_en: pecCompanyData?.company_name_en,
-        company_name_th: pecCompanyData?.company_name_th,
-        address_en: pecCompanyData?.address_en,
-        address_th: pecCompanyData?.address_th,
-      });
-    } else if (pecCompanyData && isCLearClick) {
-      CompanyForm.reset({
-        customer_code: "",
-        company_name_en: "",
-        company_name_th: "",
-        address_en: "",
-        address_th: "",
-        province: "",
-        sales_area: "",
-      });
-      setCompanyCode("");
-      setPecCompanyData(undefined);
-      setPecContactData(undefined);
-    }
-  }, [pecCompanyData, CompanyForm, isCLearClick]);
+  // Province list → options, and the sales area that goes with each province
+  const provinceQuery = useGetAllProvince();
+  const provinceOptions = React.useMemo(
+    () =>
+      (provinceQuery.data ?? []).map((p: { name_th: string; name_en: string }) => {
+        const v = `${p.name_th} - ${p.name_en}`;
+        return { value: v, label: v };
+      }),
+    [provinceQuery.data],
+  );
+  const province = form.watch("province");
+  React.useEffect(() => {
+    if (!isNew || !province) return;
+    const match = (provinceQuery.data ?? []).find(
+      (p: { name_th: string }) => p.name_th === province.split("-")[0].trim(),
+    ) as { geography_id?: number | string } | undefined;
+    const geo = match ? GEOGRAPHY[String(match.geography_id)] : undefined;
+    form.setValue("sales_area", geo ? `${geo.th} - ${geo.en}` : "", { shouldDirty: true, shouldValidate: form.formState.submitCount > 0 });
+  }, [isNew, province, provinceQuery.data, form]);
 
-  useEffect(() => {
-    if (code) {
-      setPecContactData(contactData);
-      CompanyForm.reset({
-        customer_code: companyDetail?.customer_code,
-        company_name_en: companyDetail?.company_name_en,
-        company_name_th: companyDetail?.company_name_th,
-        address_en: companyDetail?.address_en,
-        address_th: companyDetail?.address_th,
-        province: companyDetail?.province,
-        sales_area: companyDetail?.sales_area,
-      });
-    }
-  }, [code, companyDetail]);
+  // PEC lookup (add mode)
+  const [codeInput, setCodeInput] = React.useState("");
+  const [searchCode, setSearchCode] = React.useState("");
+  const pecQuery = useGetPECCompanyDetail(searchCode);
+  const pec = pecQuery.data as CompaniesResponse | undefined;
+  const pickedCode = form.watch("customer_code");
 
-  useEffect(() => {
-    if (provinceNames) {
-      const provinceList: ComboboxItemProps[] = provinceNames.map((arr) => ({
-        value: `${arr.name_th} - ${arr.name_en}`,
-        label: `${arr.name_th} - ${arr.name_en}`,
-      }));
-      setProvinceData(provinceList);
-    }
-  }, [provinceNames]);
+  const applyPecCompany = () => {
+    if (!pec?.customer_code) return;
+    const opts = { shouldDirty: true, shouldValidate: form.formState.submitCount > 0 };
+    PEC_FIELDS.forEach((k) => form.setValue(k, (pec[k] as string) ?? "", opts));
+  };
+  const clearAll = () => {
+    form.reset(EMPTY);
+    setCodeInput("");
+    setSearchCode("");
+  };
 
-  //Get data for update when URL has id for update data
+  // Contact persons from PEC (read only)
+  const contactQuery = useGetPECContactDetail(code || pickedCode || "");
+  const contacts = (Array.isArray(contactQuery.data) ? contactQuery.data : []) as ContactPersonResponse[];
 
   const createMutation = useCreateCompany();
-  const updateMutation = useUpdateCompany();
+  const c = form.control;
 
-  const handleSubmit = (values: z.infer<typeof CompanyOutSchema>) => {
-    const date = new Date().toISOString();
-    const formData = {
+  const onSave = (values: CompanyForm) => {
+    const now = new Date().toISOString();
+    return createMutation.mutateAsync({
       ...values,
       customer_industry_id: "",
       customer_industry_group: "",
       map: "",
-      created_by: pecCompanyData?.created_by || userData.user_email,
-      created_at: pecCompanyData?.created_at || date,
-      updated_by: userData.user_email,
-      updated_at: date,
-    };
-    if (!code) {
-      createMutation.mutate(formData);
-    } else {
-      updateMutation.mutate({ code: code, data: formData });
-    }
+      created_by: userEmail,
+      created_at: now,
+      updated_by: userEmail,
+      updated_at: now,
+    });
   };
-  return (
-    <div className="flex-1 space-y-4 p-8 pt-6">
-      <div className="flex items-center justify-between space-y-2">
-        <h2 className="text-3xl font-bold tracking-tight">
-          {code ? "Company Detail" : "Adding Company"}
-        </h2>
-        <Link to="/users/company_list">Back</Link>
-      </div>
 
-      <Card className="w-full mt-5">
-        <CardContent>
-          <Form {...CompanyForm}>
-            <form
-              onSubmit={CompanyForm.handleSubmit(handleSubmit, (errors) => {
-                console.log("Validation Errors:", errors);
-                toast.error("Validation Errors");
-              })}
-            >
-              <div className="text-foreground dark:text-foreground grow flex-1">
-                <FormBox field="Company Information">
-                  <div className="space-y-4 sm:space-y-2">
-                    <FormField
-                      control={CompanyForm.control}
-                      name="customer_code"
-                      render={({ field }) => (
-                        <FormItem>
-                          <div className="w-full flex sm:flex-row flex-col gap-4 sm:gap-0 sm:items-center">
-                            <FormLabel className="sm:w-2/12">Code</FormLabel>
-                            <div className="w-full flex gap-2">
-                              <FormControl>
-                                <Input
-                                  placeholder="Company Code"
-                                  {...field}
-                                  readOnly
-                                />
-                              </FormControl>
-                              {!code && (
-                                <Sheet>
-                                  <SheetTrigger asChild>
-                                    <Button
-                                      type="button"
-                                      className="w-32 gap-1"
-                                    >
-                                      <Search className="h-3.5 w-3.5" />
-                                      Company
-                                    </Button>
-                                  </SheetTrigger>
-                                  <SheetContent>
-                                    <SheetHeader>
-                                      <SheetTitle>Find Company</SheetTitle>
-                                      <SheetDescription>
-                                        Please enter the company code
-                                      </SheetDescription>
-                                    </SheetHeader>
-                                    <div className="gap-4 pt-8">
-                                      <div className="flex flex-col items-start gap-4">
-                                        <Label
-                                          htmlFor="name"
-                                          className="text-right"
-                                        >
-                                          Name
-                                        </Label>
-                                        <Input
-                                          id="input_code"
-                                          className="col-span-3"
-                                        />
-                                      </div>
-                                      {companyData?.customer_code && (
-                                        <div className="gap-4 pt-8">
-                                          <SheetHeader>
-                                            <SheetDescription className="text-center">
-                                              ** Please check the information
-                                              below **
-                                            </SheetDescription>
-                                          </SheetHeader>
-                                          <div className="flex flex-col gap-4 pt-4 items-start">
-                                            <Label
-                                              htmlFor="name"
-                                              className="text-right"
-                                            >
-                                              Name
-                                            </Label>
-                                            <Input
-                                              id="address"
-                                              value={
-                                                companyData.company_name_en
-                                              }
-                                              className="col-span-3 text-wrap h-4rem"
-                                              readOnly
-                                            />
-                                            <Input
-                                              id="address"
-                                              value={
-                                                companyData.company_name_th
-                                              }
-                                              className="col-span-3"
-                                              readOnly
-                                            />
-                                            <Label
-                                              htmlFor="address"
-                                              className="text-right pt-2"
-                                            >
-                                              Address
-                                            </Label>
-                                            <Input
-                                              id="name"
-                                              value={companyData.address_en}
-                                              className="col-span-3"
-                                              readOnly
-                                            />
-                                            <Input
-                                              id="name"
-                                              value={companyData.address_th}
-                                              className="col-span-3"
-                                              readOnly
-                                            />
-                                          </div>
-                                        </div>
-                                      )}
-                                    </div>
-                                    <SheetFooter className="pt-8">
-                                      {companyData &&
-                                        companyData.customer_code && (
-                                          <SheetClose asChild>
-                                            <Button
-                                              className="bg-green-500 hover:bg-green-600 w-full"
-                                              type="button"
-                                              onClick={() => {
-                                                setPecCompanyData(companyData);
-                                                setPecContactData(contactData);
-                                                setClearClick(false);
-                                              }}
-                                            >
-                                              <PlusCircle className="mr-2 h-3.5 w-3.5" />
-                                              Add
-                                            </Button>
-                                          </SheetClose>
-                                        )}
-                                      <Button
-                                        type="button"
-                                        onClick={() => {
-                                          const input = document.getElementById(
-                                            "input_code"
-                                          ) as HTMLInputElement;
-                                          setCompanyCode(input?.value);
-                                        }}
-                                      >
-                                        Find
-                                      </Button>
-                                      <SheetClose asChild>
-                                        <Button
-                                          type="button"
-                                          variant={"destructive"}
-                                        >
-                                          Close
-                                        </Button>
-                                      </SheetClose>
-                                    </SheetFooter>
-                                  </SheetContent>
-                                </Sheet>
-                              )}
-                            </div>
-                          </div>
-                          {showDescriptions && (
-                            <FormDescription>
-                              This is the pump standard and its number.
-                            </FormDescription>
-                          )}
-                          <FormMessage />
-                        </FormItem>
-                      )}
-                    />
-                    <FormField
-                      control={CompanyForm.control}
-                      name="company_name_en"
-                      render={({ field }) => (
-                        <FormItem>
-                          <div className="w-full flex sm:flex-row flex-col gap-4 sm:gap-0 sm:items-center">
-                            <FormLabel className="sm:sm:w-2/12">
-                              {"Name (Eng)"}
-                            </FormLabel>
-                            <FormControl>
-                              <Input
-                                placeholder="Company Name (Eng)"
-                                {...field}
-                                className="h-7"
-                                readOnly
-                              />
-                            </FormControl>
-                          </div>
-                          {showDescriptions && (
-                            <FormDescription>
-                              This is the Shaft.
-                            </FormDescription>
-                          )}
-                          <FormMessage />
-                        </FormItem>
-                      )}
-                    />
-                    <FormField
-                      control={CompanyForm.control}
-                      name="company_name_th"
-                      render={({ field }) => (
-                        <FormItem>
-                          <div className="w-full flex sm:flex-row flex-col gap-4 sm:gap-0 sm:items-center">
-                            <FormLabel className="sm:w-2/12">
-                              {"Name (TH)"}
-                            </FormLabel>
-                            <FormControl>
-                              <Input
-                                placeholder="Company Name (TH)"
-                                {...field}
-                                className="h-7"
-                                readOnly
-                              />
-                            </FormControl>
-                          </div>
-                          {showDescriptions && (
-                            <FormDescription>
-                              This is the Shaft.
-                            </FormDescription>
-                          )}
-                          <FormMessage />
-                        </FormItem>
-                      )}
-                    />
-                    <FormField
-                      control={CompanyForm.control}
-                      name="address_en"
-                      render={({ field }) => (
-                        <FormItem>
-                          <div className="w-full flex sm:flex-row flex-col gap-4 sm:gap-0 sm:items-center">
-                            <FormLabel className="sm:w-2/12">
-                              {"Address (Eng)"}
-                            </FormLabel>
-                            <FormControl>
-                              <Input
-                                placeholder="Company Address (Eng)"
-                                {...field}
-                                className="h-7"
-                                readOnly
-                              />
-                            </FormControl>
-                          </div>
-                          {showDescriptions && (
-                            <FormDescription>
-                              This is the Shaft.
-                            </FormDescription>
-                          )}
-                          <FormMessage />
-                        </FormItem>
-                      )}
-                    />
-                    <FormField
-                      control={CompanyForm.control}
-                      name="address_th"
-                      render={({ field }) => (
-                        <FormItem>
-                          <div className="w-full flex sm:flex-row flex-col gap-4 sm:gap-0 sm:items-center">
-                            <FormLabel className="sm:w-2/12">
-                              {"Address (TH)"}
-                            </FormLabel>
-                            <FormControl>
-                              <Input
-                                placeholder="Company Address (TH)"
-                                {...field}
-                                className="h-7"
-                                readOnly
-                              />
-                            </FormControl>
-                          </div>
-                          {showDescriptions && (
-                            <FormDescription>
-                              This is the Shaft.
-                            </FormDescription>
-                          )}
-                          <FormMessage />
-                        </FormItem>
-                      )}
-                    />
-                    <FormField
-                      control={CompanyForm.control}
-                      name="province"
-                      render={({ field }) => (
-                        <FormItem>
-                          <div className="w-full flex sm:flex-row flex-col gap-4 sm:gap-0 sm:items-center">
-                            <FormLabel className="sm:w-2/12">
-                              {"Province"}
-                            </FormLabel>
-                            <FormControl>
-                              {code ? (
-                                <Input
-                                  placeholder="Company Address (TH)"
-                                  {...field}
-                                  className="h-7"
-                                  readOnly
-                                />
-                              ) : (
-                                <Combobox
-                                  {...field}
-                                  className="w-full"
-                                  items={provinceData}
-                                  label={"Select"}
-                                  onChange={(value) => {
-                                    CompanyForm.setValue(
-                                      "province",
-                                      String(value)
-                                    );
-                                    field.onChange(value);
-                                    const selectedProvince =
-                                      provinceNames?.find(
-                                        (item) =>
-                                          item.name_th ===
-                                          (value as string).split("-")[0].trim()
-                                      );
-                                    if (selectedProvince) {
-                                      const geo_id = `${selectedProvince.geography_id}`;
-                                      CompanyForm.setValue(
-                                        "sales_area",
-                                        `${geographic[geo_id].th} - ${geographic[geo_id].en}`
-                                      );
-                                    } else {
-                                      CompanyForm.setValue(
-                                        "sales_area",
-                                        "not found"
-                                      );
-                                    }
-                                  }}
-                                />
-                              )}
-                            </FormControl>
-                          </div>
-                          {showDescriptions && (
-                            <FormDescription>
-                              This is the Shaft.
-                            </FormDescription>
-                          )}
-                          <FormMessage />
-                        </FormItem>
-                      )}
-                    />
-                    <FormField
-                      control={CompanyForm.control}
-                      name="sales_area"
-                      render={({ field }) => (
-                        <FormItem>
-                          <div className="w-full flex sm:flex-row flex-col gap-4 sm:gap-0 sm:items-center">
-                            <FormLabel className="sm:w-2/12">
-                              {"Sales Area"}
-                            </FormLabel>
-                            <FormControl>
-                              <Input
-                                placeholder="Sales Area"
-                                {...field}
-                                className="h-7"
-                                readOnly
-                              />
-                            </FormControl>
-                          </div>
-                          {showDescriptions && (
-                            <FormDescription>
-                              This is the Shaft.
-                            </FormDescription>
-                          )}
-                          <FormMessage />
-                        </FormItem>
-                      )}
-                    />
-                  </div>
-                  {!code && (
-                    <CardFooter className="p-0 flex justify-between">
-                      <Button
-                        size="sm"
-                        className="sm:w-32 gap-1 "
-                        type="submit"
-                      >
-                        <PlusCircle className="h-5 w-3.5" />
-                        <span className="sm:whitespace-nowrap">
-                          Add Company
-                        </span>
-                      </Button>
-                      <Button
-                        type="button"
-                        size={"sm"}
-                        variant={"destructive"}
-                        onClick={() => setClearClick(true)}
-                        className="flex gap-1 "
-                      >
-                        <CircleX className="h-5 w-3.5" />
-                        Clear
-                      </Button>
-                    </CardFooter>
-                  )}
-                </FormBox>
+  return (
+    <EditPage
+      form={form}
+      isNew={isNew}
+      readOnly={!isNew}
+      title={isNew ? "Add company" : company?.company_name_en || "Company"}
+      subtitle={isNew ? "Import a customer company from PEC by its code." : `Companies · ${code}`}
+      listPath="/users/company_list"
+      listLabel="Companies"
+      loaders={[
+        { label: "Company data", query: companyQuery },
+        { label: "Province list", query: provinceQuery },
+      ]}
+      labels={LABELS}
+      saving={createMutation.isPending}
+      saveLabel="Add company"
+      meta={!isNew ? lastUpdated(company?.updated_by, company?.updated_at) : undefined}
+      onSave={onSave}
+    >
+      {isNew && (
+        <section className="px-5 pb-6 pt-5 text-foreground md:px-6">
+          <div className="mb-[18px] flex items-start gap-2.5">
+            <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-primary/10 text-xs font-bold text-primary">
+              1
+            </span>
+            <div>
+              <h3 className="text-base font-semibold leading-6">Find in PEC</h3>
+              <p className="mt-0.5 text-[13px] text-muted-foreground/80">
+                Enter the PEC customer code, check the result, then use it.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex max-w-xl flex-wrap items-end gap-2">
+            <div className="min-w-[220px] flex-1 space-y-1.5">
+              <label htmlFor="pec-code" className="text-[13px] font-medium leading-[18px]">
+                PEC customer code
+              </label>
+              <div className={controlBox({})}>
+                <input
+                  id="pec-code"
+                  value={codeInput}
+                  onChange={(e) => setCodeInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      setSearchCode(codeInput.trim());
+                    }
+                  }}
+                  placeholder="e.g. C-0123"
+                  autoComplete="off"
+                  className="h-full w-full min-w-0 flex-1 border-0 bg-transparent px-3 text-sm outline-none placeholder:text-muted-foreground/55"
+                />
               </div>
-            </form>
-          </Form>
-          <Form {...ContactForm}>
-            <form>
-              <div className="text-foreground dark:text-foreground grow flex-1">
-                <FormBox field="Contact Person Information">
-                  <div className="space-y-4 sm:space-y-2">
-                    {Array.isArray(pecContactData) &&
-                    pecContactData.length > 0 ? (
-                      pecContactData.map((contact, index) => (
-                        <Accordion type="single" collapsible key={index}>
-                          <AccordionItem value="item-1">
-                            <AccordionTrigger className="w-full flex justify-between items-center py-2 border-y-[1px]">
-                              {contact?.name_surname_en || "( No name detail )"}
-                            </AccordionTrigger>
-                            <AccordionContent className="py-4 flex flex-col gap-4 border-b-[1px]">
-                              <FormField
-                                control={ContactForm.control}
-                                name="name_surname_en"
-                                render={({ field }) => (
-                                  <FormItem>
-                                    <div className="w-full flex sm:flex-row flex-col gap-4 sm:gap-0 sm:items-center">
-                                      <FormLabel className="sm:sm:w-2/12">
-                                        {"Name (Eng)"}
-                                      </FormLabel>
-                                      <FormControl>
-                                        <Input
-                                          placeholder="Contact Person Name (Eng)"
-                                          {...field}
-                                          className="h-7"
-                                          value={contact.name_surname_en}
-                                          readOnly
-                                        />
-                                      </FormControl>
-                                    </div>
-                                    {showDescriptions && (
-                                      <FormDescription>
-                                        This is the Shaft.
-                                      </FormDescription>
-                                    )}
-                                    <FormMessage />
-                                  </FormItem>
-                                )}
-                              />
-                              <FormField
-                                control={ContactForm.control}
-                                name="name_surname_th"
-                                render={({ field }) => (
-                                  <FormItem>
-                                    <div className="w-full flex sm:flex-row flex-col gap-4 sm:gap-0 sm:items-center">
-                                      <FormLabel className="sm:w-2/12">
-                                        {"Name (TH)"}
-                                      </FormLabel>
-                                      <FormControl>
-                                        <Input
-                                          placeholder="Contact Person Name (TH)"
-                                          {...field}
-                                          className="h-7"
-                                          value={contact.name_surname_th}
-                                          readOnly
-                                        />
-                                      </FormControl>
-                                    </div>
-                                    {showDescriptions && (
-                                      <FormDescription>
-                                        This is the Shaft.
-                                      </FormDescription>
-                                    )}
-                                    <FormMessage />
-                                  </FormItem>
-                                )}
-                              />
-                              <FormField
-                                control={ContactForm.control}
-                                name="position_en"
-                                render={({ field }) => (
-                                  <FormItem>
-                                    <div className="w-full flex sm:flex-row flex-col gap-4 sm:gap-0 sm:items-center">
-                                      <FormLabel className="sm:w-2/12">
-                                        {"Position (Eng)"}
-                                      </FormLabel>
-                                      <FormControl>
-                                        <Input
-                                          placeholder="Position (Eng)"
-                                          {...field}
-                                          className="h-7"
-                                          value={pecContactData?.position_en}
-                                          readOnly
-                                        />
-                                      </FormControl>
-                                    </div>
-                                    {showDescriptions && (
-                                      <FormDescription>
-                                        This is the Shaft.
-                                      </FormDescription>
-                                    )}
-                                    <FormMessage />
-                                  </FormItem>
-                                )}
-                              />
-                              <FormField
-                                control={ContactForm.control}
-                                name="position_th"
-                                render={({ field }) => (
-                                  <FormItem>
-                                    <div className="w-full flex sm:flex-row flex-col gap-4 sm:gap-0 sm:items-center">
-                                      <FormLabel className="sm:w-2/12">
-                                        {"Position (TH)"}
-                                      </FormLabel>
-                                      <FormControl>
-                                        <Input
-                                          placeholder="Position (TH)"
-                                          {...field}
-                                          className="h-7"
-                                          value={contact.position_th}
-                                          readOnly
-                                        />
-                                      </FormControl>
-                                    </div>
-                                    {showDescriptions && (
-                                      <FormDescription>
-                                        This is the Shaft.
-                                      </FormDescription>
-                                    )}
-                                    <FormMessage />
-                                  </FormItem>
-                                )}
-                              />
-                              <FormField
-                                control={ContactForm.control}
-                                name="tel"
-                                render={({ field }) => (
-                                  <FormItem>
-                                    <div className="w-full flex sm:flex-row flex-col gap-4 sm:gap-0 sm:items-center">
-                                      <FormLabel className="sm:w-2/12">
-                                        {"Telephone"}
-                                      </FormLabel>
-                                      <FormControl>
-                                        <Input
-                                          placeholder="Telephone"
-                                          {...field}
-                                          className="h-7"
-                                          value={contact.tel}
-                                          readOnly
-                                        />
-                                      </FormControl>
-                                    </div>
-                                    {showDescriptions && (
-                                      <FormDescription>
-                                        This is the Shaft.
-                                      </FormDescription>
-                                    )}
-                                    <FormMessage />
-                                  </FormItem>
-                                )}
-                              />
-                              <FormField
-                                control={ContactForm.control}
-                                name="mobile"
-                                render={({ field }) => (
-                                  <FormItem>
-                                    <div className="w-full flex sm:flex-row flex-col gap-4 sm:gap-0 sm:items-center">
-                                      <FormLabel className="sm:w-2/12">
-                                        {"Mobile"}
-                                      </FormLabel>
-                                      <FormControl>
-                                        <Input
-                                          placeholder="Mobile"
-                                          {...field}
-                                          className="h-7"
-                                          value={contact.mobile}
-                                          readOnly
-                                        />
-                                      </FormControl>
-                                    </div>
-                                    {showDescriptions && (
-                                      <FormDescription>
-                                        This is the Shaft.
-                                      </FormDescription>
-                                    )}
-                                    <FormMessage />
-                                  </FormItem>
-                                )}
-                              />
-                              <FormField
-                                control={ContactForm.control}
-                                name="email"
-                                render={({ field }) => (
-                                  <FormItem>
-                                    <div className="w-full flex sm:flex-row flex-col gap-4 sm:gap-0 sm:items-center">
-                                      <FormLabel className="sm:w-2/12">
-                                        {"Email"}
-                                      </FormLabel>
-                                      <FormControl>
-                                        <Input
-                                          placeholder="Email"
-                                          {...field}
-                                          className="h-7"
-                                          value={contact.email}
-                                          readOnly
-                                        />
-                                      </FormControl>
-                                    </div>
-                                    {showDescriptions && (
-                                      <FormDescription>
-                                        This is the Shaft.
-                                      </FormDescription>
-                                    )}
-                                    <FormMessage />
-                                  </FormItem>
-                                )}
-                              />
-                            </AccordionContent>
-                          </AccordionItem>
-                        </Accordion>
-                      ))
-                    ) : !code ? (
-                      <p>Please Select Company</p>
-                    ) : (
-                      <p>Contact person not found</p>
+            </div>
+            <Button
+              type="button"
+              variant="outline"
+              className="h-10 gap-1.5 bg-card xl:h-9"
+              disabled={!codeInput.trim() || pecQuery.isFetching}
+              onClick={() => setSearchCode(codeInput.trim())}
+            >
+              {pecQuery.isFetching ? <Loader2 className="h-4 w-4 animate-spin" /> : <Search className="h-4 w-4" />}
+              Find
+            </Button>
+            {(pickedCode || searchCode) && (
+              <Button type="button" variant="ghost" className="h-10 gap-1.5 text-muted-foreground xl:h-9" onClick={clearAll}>
+                <X className="h-4 w-4" /> Clear
+              </Button>
+            )}
+          </div>
+
+          {/* Lookup result */}
+          <div aria-live="polite" className="mt-4 max-w-xl">
+            {searchCode && !pecQuery.isFetching && pecQuery.isError && (
+              <p className="flex items-center gap-1.5 text-sm text-destructive">
+                <AlertCircle className="h-4 w-4" /> Couldn’t reach PEC. Try again.
+              </p>
+            )}
+            {searchCode && !pecQuery.isFetching && !pecQuery.isError && !pec?.customer_code && (
+              <p className="flex items-center gap-1.5 text-sm text-muted-foreground">
+                <AlertCircle className="h-4 w-4" /> No company with code “{searchCode}”.
+              </p>
+            )}
+            {pec?.customer_code && !pecQuery.isFetching && (
+              <div className="flex flex-wrap items-start gap-3 rounded-lg border border-border/70 bg-muted/20 p-4">
+                <Building2 className="mt-0.5 h-5 w-5 shrink-0 text-primary" />
+                <div className="min-w-0 flex-1 text-sm">
+                  <div className="font-semibold">{pec.company_name_en}</div>
+                  <div className="text-muted-foreground">{pec.company_name_th}</div>
+                  <div className="mt-1.5 text-xs text-muted-foreground">{pec.address_en}</div>
+                </div>
+                {pickedCode === pec.customer_code ? (
+                  <span className="inline-flex items-center gap-1 text-xs font-semibold text-green-700">In use</span>
+                ) : (
+                  <Button type="button" size="sm" onClick={applyPecCompany}>
+                    Use this company
+                  </Button>
+                )}
+              </div>
+            )}
+          </div>
+        </section>
+      )}
+
+      <FormSection
+        first={!isNew}
+        number={isNew ? 2 : undefined}
+        title="Company"
+        description={isNew ? "Filled from PEC. Choose the province; the sales area follows it." : undefined}
+        control={isNew ? c : undefined}
+        fields={Object.keys(LABELS)}
+        required={Object.keys(LABELS)}
+      >
+        <TextField control={c} name="customer_code" label="Company code" required readOnly placeholder="From PEC" />
+        <TextField control={c} name="company_name_en" label="Company name (EN)" required readOnly placeholder="From PEC" className="xl:col-span-2" />
+        <TextField control={c} name="company_name_th" label="Company name (TH)" required readOnly placeholder="From PEC" className="md:col-span-2 xl:col-span-3" />
+        <TextField control={c} name="address_en" label="Address (EN)" required readOnly placeholder="From PEC" className="md:col-span-2 xl:col-span-3" />
+        <TextField control={c} name="address_th" label="Address (TH)" required readOnly placeholder="From PEC" className="md:col-span-2 xl:col-span-3" />
+        {isNew ? (
+          <SelectField control={c} name="province" label="Province" required options={provinceOptions} placeholder="Select province" emptyText="Province list didn’t load" />
+        ) : (
+          <TextField control={c} name="province" label="Province" readOnly />
+        )}
+        <TextField control={c} name="sales_area" label="Sales area" required readOnly placeholder="Follows the province" />
+      </FormSection>
+
+      <section className="border-t border-border/40 px-5 pb-6 pt-5 text-foreground md:px-6">
+        <div className="mb-4 flex items-start gap-2.5">
+          {isNew && (
+            <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-primary/10 text-xs font-bold text-primary">
+              3
+            </span>
+          )}
+          <div>
+            <h3 className="text-base font-semibold leading-6">Contact persons</h3>
+            <p className="mt-0.5 text-[13px] text-muted-foreground/80">From PEC, read only.</p>
+          </div>
+        </div>
+        {contactQuery.isFetching ? (
+          <p className="flex items-center gap-2 text-sm text-muted-foreground">
+            <Loader2 className="h-4 w-4 animate-spin" /> Loading contacts…
+          </p>
+        ) : contacts.length === 0 ? (
+          <p className="text-sm text-muted-foreground">
+            {isNew && !pickedCode ? "Pick a company first." : "No contact persons in PEC for this company."}
+          </p>
+        ) : (
+          <div className="grid gap-3 [grid-template-columns:repeat(auto-fill,minmax(16.5rem,1fr))]">
+            {contacts.map((p, i) => (
+              <div key={p.contact_person_id ?? i} className="rounded-lg border border-border/70 bg-card p-4 text-sm">
+                <div className="flex items-start gap-2.5">
+                  <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary">
+                    <UserRound className="h-4 w-4" />
+                  </span>
+                  <div className="min-w-0">
+                    <div className="truncate font-semibold">{p.name_surname_en || "(no name)"}</div>
+                    {p.name_surname_th && <div className="truncate text-muted-foreground">{p.name_surname_th}</div>}
+                    {(p.position_en || p.position_th) && (
+                      <div className="mt-0.5 truncate text-xs text-muted-foreground">{p.position_en || p.position_th}</div>
                     )}
                   </div>
-                </FormBox>
+                </div>
+                <dl className="mt-3 space-y-1.5 text-[13px]">
+                  {p.tel && (
+                    <div className="flex items-center gap-2"><Phone className="h-3.5 w-3.5 text-muted-foreground" /><dt className="sr-only">Telephone</dt><dd>{p.tel}</dd></div>
+                  )}
+                  {p.mobile && (
+                    <div className="flex items-center gap-2"><Smartphone className="h-3.5 w-3.5 text-muted-foreground" /><dt className="sr-only">Mobile</dt><dd>{p.mobile}</dd></div>
+                  )}
+                  {p.email && (
+                    <div className="flex min-w-0 items-center gap-2"><Mail className="h-3.5 w-3.5 shrink-0 text-muted-foreground" /><dt className="sr-only">Email</dt><dd className="truncate">{p.email}</dd></div>
+                  )}
+                </dl>
               </div>
-            </form>
-          </Form>
-        </CardContent>
-      </Card>
-    </div>
+            ))}
+          </div>
+        )}
+      </section>
+    </EditPage>
   );
 }
 

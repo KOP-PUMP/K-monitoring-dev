@@ -39,7 +39,7 @@ const MotorLOV = () => {
       },
       label: "Motor Code Name",
       cell: ({ row }) => {
-        return <div className="pl-4">{row.getValue("motor_code_name")}</div>;
+        return <div>{row.getValue("motor_code_name")}</div>;
       },
     },
     {
@@ -57,7 +57,7 @@ const MotorLOV = () => {
       },
       label: "Serial Number",
       cell: ({ row }) => {
-        return <div className="pl-4">{row.getValue("motor_serial_no")}</div>;
+        return <div>{row.getValue("motor_serial_no")}</div>;
       },
     },
     {
@@ -75,7 +75,7 @@ const MotorLOV = () => {
         );
       },
       cell: ({ row }) => (
-         <div className="pl-4">{row.getValue("motor_brand")}</div>
+         <div>{row.getValue("motor_brand")}</div>
       ),
     },
     {
@@ -93,7 +93,7 @@ const MotorLOV = () => {
         );
       },
       cell: ({ row }) => (
-        <div className="pl-4">{row.getValue("motor_standard")}</div>
+        <div>{row.getValue("motor_standard")}</div>
       ),
     },
     {
@@ -111,7 +111,7 @@ const MotorLOV = () => {
         );
       },
       cell: ({ row }) => (
-        <div className="pl-4">{row.getValue("motor_speed")}</div>
+        <div>{row.getValue("motor_speed")}</div>
       ),
     },
     {
@@ -129,7 +129,7 @@ const MotorLOV = () => {
         );
       },
       cell: ({ row }) => (
-        <div className="pl-4">{row.getValue("motor_rated")}</div>
+        <div>{row.getValue("motor_rated")}</div>
       ),
     },
     {
@@ -147,7 +147,7 @@ const MotorLOV = () => {
         );
       },
       cell: ({ row }) => (
-        <div className="pl-4">{row.getValue("motor_factor")}</div>
+        <div>{row.getValue("motor_factor")}</div>
       ),
     },
     {
@@ -165,7 +165,7 @@ const MotorLOV = () => {
         );
       },
       cell: ({ row }) => (
-        <div className="pl-4">{row.getValue("motor_connection")}</div>
+        <div>{row.getValue("motor_connection")}</div>
       ),
     },
     {
@@ -189,7 +189,7 @@ const MotorLOV = () => {
           month: "2-digit",
           year: "numeric",
         });
-        return <div className="pl-4">{dateFormatted}</div>;
+        return <div>{dateFormatted}</div>;
       },
     },
     {
@@ -207,7 +207,7 @@ const MotorLOV = () => {
       },
       label: "Created by",
       cell: ({ row }) => (
-        <div className="pl-4">{row.getValue("created_by")}</div>
+        <div>{row.getValue("created_by")}</div>
       ),
     },
     {
@@ -231,7 +231,7 @@ const MotorLOV = () => {
           month: "2-digit",
           year: "numeric",
         });
-        return <div className="pl-4">{dateFormatted}</div>;
+        return <div>{dateFormatted}</div>;
       },
     },
     {
@@ -249,7 +249,7 @@ const MotorLOV = () => {
       },
       label: "Updated by",
       cell: ({ row }) => (
-        <div className="pl-4">{row.getValue("updated_by")}</div>
+        <div>{row.getValue("updated_by")}</div>
       ),
     },
     {
@@ -293,7 +293,7 @@ const MotorLOV = () => {
           </Link>
         </div>
       </div>
-      <Card className="px-6 w-full max-w-full overflow-x-hidden">
+      <Card className="p-6 w-full max-w-full overflow-x-hidden">
         {motorData ? (
           <DataTable
             data={motorData}

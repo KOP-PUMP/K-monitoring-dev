@@ -1,5 +1,50 @@
 import { z } from "zod";
 
+/* ---- shared field rules (string values, as the API stores them) ---- */
+const toText = (v: unknown) => (v === null || v === undefined ? "" : String(v));
+const isNumber = (v: string) => v.trim() !== "" && !Number.isNaN(Number(v.replace(/,/g, "")));
+const asNumber = (v: string) => Number(v.replace(/,/g, ""));
+
+export const requiredText = (msg = "Required") =>
+  z.preprocess(toText, z.string().trim().min(1, msg));
+export const optionalText = () => z.preprocess(toText, z.string()).optional();
+export const requiredNumber = (rule?: { min?: number; max?: number; moreThan?: number; msg?: string }) =>
+  z.preprocess(
+    toText,
+    z
+      .string()
+      .trim()
+      .min(1, "Required")
+      .refine(isNumber, "Enter a number")
+      .refine(
+        (v) =>
+          !isNumber(v) ||
+          ((rule?.min === undefined || asNumber(v) >= rule.min) &&
+            (rule?.max === undefined || asNumber(v) <= rule.max) &&
+            (rule?.moreThan === undefined || asNumber(v) > rule.moreThan)),
+        rule?.msg ?? "Out of range",
+      ),
+  );
+export const optionalNumber = (rule?: { min?: number; max?: number; msg?: string }) =>
+  z
+    .preprocess(
+      toText,
+      z
+        .string()
+        .trim()
+        .refine((v) => v === "" || isNumber(v), "Enter a number")
+        .refine(
+          (v) =>
+            v === "" ||
+            !isNumber(v) ||
+            ((rule?.min === undefined || asNumber(v) >= rule.min) &&
+              (rule?.max === undefined || asNumber(v) <= rule.max)),
+          rule?.msg ?? "Out of range",
+        ),
+    )
+    .optional();
+
+
 export const PumpDetailFormSchema = z.object({
   company_id : z.string().optional(),
   company_code : z.string().optional(),
@@ -220,27 +265,27 @@ export const FlangeAndBearingDetailFormSchema = z.object({
 
 export const PumpDetailLOVSchema = z.object({
   pump_lov_id : z.string().optional().nullable(),
-  pump_code_name : z.string().optional().nullable(),
-  pump_brand : z.string().optional().nullable(),
-  pump_model : z.string().optional().nullable(),
-  pump_model_size : z.string().optional().nullable(),
-  pump_design : z.string().optional().nullable(),
-  pump_standard : z.string().optional().nullable(),
-  pump_standard_no : z.string().optional().nullable(),
-  pump_impeller_type : z.string().optional().nullable(),
-  pump_impeller_max_size : z.string().optional().nullable(),
-  pump_flange_con_std : z.string().optional().nullable(),
-  pump_type_name : z.string().optional().nullable(),
-  pump_stage : z.string().optional().nullable(),
-  pump_seal_chamber : z.string().optional().nullable(),
-  pump_oil_seal : z.string().optional().nullable(),
-  pump_max_temp : z.string().optional().nullable(),
-  pump_suction_size_id : z.string().optional().nullable(),
-  pump_suction_size : z.string().optional().nullable(),
-  pump_suction_rating : z.string().optional().nullable(),
-  pump_discharge_size_id : z.string().optional().nullable(),
-  pump_discharge_size : z.string().optional().nullable(),
-  pump_discharge_rating : z.string().optional().nullable(),
+  pump_code_name : requiredText("Pick a model with Find"),
+  pump_brand : optionalText(),
+  pump_model : optionalText(),
+  pump_model_size : optionalText(),
+  pump_design : optionalText(),
+  pump_standard : optionalText(),
+  pump_standard_no : optionalText(),
+  pump_impeller_type : optionalText(),
+  pump_impeller_max_size : optionalText(),
+  pump_flange_con_std : optionalText(),
+  pump_type_name : optionalText(),
+  pump_stage : optionalText(),
+  pump_seal_chamber : optionalText(),
+  pump_oil_seal : optionalText(),
+  pump_max_temp : optionalNumber(),
+  pump_suction_size_id : optionalNumber(),
+  pump_suction_size : optionalText(),
+  pump_suction_rating : optionalText(),
+  pump_discharge_size_id : optionalNumber(),
+  pump_discharge_size : optionalText(),
+  pump_discharge_rating : optionalText(),
   created_at : z.string().optional(),
   created_by : z.string().optional(),
   updated_at : z.string().optional(),
@@ -248,25 +293,25 @@ export const PumpDetailLOVSchema = z.object({
 });
 
 export const MotorDetailLOVSchema = z.object({
-  motor_code_name : z.string().optional(),
-  motor_model : z.string().optional(),
-  motor_serial_no : z.string().optional(),
-  motor_brand : z.string().optional(),
-  motor_drive : z.string().optional(),
-  motor_standard : z.string().optional(),
-  motor_ie : z.string().optional(),
-  motor_speed : z.string().optional(),
-  motor_speed_unit : z.string().optional(),
-  motor_rated : z.string().optional(),
-  motor_rated_unit : z.string().optional(),
-  motor_factor : z.string().optional(),
-  motor_connection : z.string().optional(),
-  motor_phase : z.string().optional(),
-  motor_efficiency : z.string().optional(),
-  motor_efficiency_unit : z.string().optional(),
-  motor_rated_current : z.string().optional(),
-  motor_rated_current_unit : z.string().optional(),
-  coup_type : z.string().optional(),
+  motor_code_name : requiredText(),
+  motor_model : optionalText(),
+  motor_serial_no : optionalText(),
+  motor_brand : optionalText(),
+  motor_drive : optionalText(),
+  motor_standard : optionalText(),
+  motor_ie : optionalText(),
+  motor_speed : optionalNumber(),
+  motor_speed_unit : optionalText(),
+  motor_rated : optionalNumber(),
+  motor_rated_unit : optionalText(),
+  motor_factor : optionalNumber(),
+  motor_connection : optionalText(),
+  motor_phase : optionalText(),
+  motor_efficiency : optionalNumber(),
+  motor_efficiency_unit : optionalText(),
+  motor_rated_current : optionalNumber(),
+  motor_rated_current_unit : optionalText(),
+  coup_type : optionalText(),
   created_at : z.string().optional(),
   created_by : z.string().optional(),
   updated_at : z.string().optional(),
@@ -274,12 +319,12 @@ export const MotorDetailLOVSchema = z.object({
 });
 
 export const ShaftSealLOVSchema = z.object({
-  shaft_seal_code_name : z.string().optional(),
-  shaft_seal_design : z.string().optional(),
-  shaft_seal_brand : z.string().optional(),
-  shaft_seal_model : z.string().optional(),
-  shaft_seal_material : z.string().optional(),
-  mechanical_seal_api_plan : z.string().optional(),
+  shaft_seal_code_name : requiredText(),
+  shaft_seal_design : optionalText(),
+  shaft_seal_brand : optionalText(),
+  shaft_seal_model : optionalText(),
+  shaft_seal_material : optionalText(),
+  mechanical_seal_api_plan : optionalText(),
   created_at : z.string().optional(),
   created_by : z.string().optional(),
   updated_at : z.string().optional(),
@@ -288,17 +333,17 @@ export const ShaftSealLOVSchema = z.object({
 
 export const PumpMatLOVSchema = z.object({
   mat_lov_id : z.string().optional(),
-  mat_code_name : z.string().optional(),
-  pump_type_mat : z.string().optional(),
-  pump_mat_code : z.string().optional(),
-  casing_mat : z.string().optional(),
-  casing_cover_mat : z.string().optional(),
-  impeller_mat : z.string().optional(),
-  liner_mat : z.string().optional(),
-  pump_base_mat : z.string().optional(),
-  pump_head_mat : z.string().optional(),
-  pump_head_cover_mat : z.string().optional(),
-  stage_casing_diffuser_mat : z.string().optional(),
+  mat_code_name : requiredText(),
+  pump_type_mat : optionalText(),
+  pump_mat_code : optionalText(),
+  casing_mat : optionalText(),
+  casing_cover_mat : optionalText(),
+  impeller_mat : optionalText(),
+  liner_mat : optionalText(),
+  pump_base_mat : optionalText(),
+  pump_head_mat : optionalText(),
+  pump_head_cover_mat : optionalText(),
+  stage_casing_diffuser_mat : optionalText(),
   created_at : z.string().optional(),
   created_by : z.string().optional(),
   updated_at : z.string().optional(),
@@ -307,33 +352,33 @@ export const PumpMatLOVSchema = z.object({
 
 export const AddingUnitLOVSchema = z.object({
   unit_type: z.string().optional(),
-  unit_name: z.string(),
-  unit_value: z.string(),
-  additional_1: z.string().optional(),
-  additional_2: z.string().optional(),
-  additional_3: z.string().optional(),
+  unit_name: requiredText(),
+  unit_value: requiredText(),
+  additional_1: optionalText(),
+  additional_2: optionalText(),
+  additional_3: optionalText(),
 });
 
 export const AddingPumpLOVSchema = z.object({
-  data_type: z.string(),
-  data_name: z.string(),
-  data_value: z.string(),
-  additional_1: z.string().optional(),
-  additional_2: z.string().optional(),      
-  additional_3: z.string().optional(),
+  data_type: requiredText(),
+  data_name: requiredText(),
+  data_value: requiredText(),
+  additional_1: optionalText(),
+  additional_2: optionalText(),
+  additional_3: optionalText(),
 })
 
 export const AddingMediaLOVSchema = z.object({
   media_lov_id : z.string().optional(),
-  media_name : z.string(),
-  media_density : z.string(),
-  media_density_unit : z.string(),
-  media_viscosity : z.string(),
-  media_viscosity_unit : z.string(),
-  media_concentration_percentage : z.string().optional(),
-  operating_temperature : z.string(),
-  vapor_pressure : z.string(),
-  vapor_pressure_unit : z.string(),
+  media_name : requiredText(),
+  media_density : requiredNumber({ moreThan: 0, msg: "Must be more than 0" }),
+  media_density_unit : requiredText("Choose a unit"),
+  media_viscosity : requiredNumber({ moreThan: 0, msg: "Must be more than 0" }),
+  media_viscosity_unit : requiredText("Choose a unit"),
+  media_concentration_percentage : optionalNumber({ min: 0, max: 100, msg: "Must be between 0 and 100" }),
+  operating_temperature : requiredNumber(),
+  vapor_pressure : requiredNumber({ min: 0, msg: "Can’t be negative" }),
+  vapor_pressure_unit : requiredText("Choose a unit"),
   created_at : z.string().optional(),
   created_by : z.string().optional(),
   updated_at : z.string().optional(),

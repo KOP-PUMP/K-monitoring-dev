@@ -1,7 +1,8 @@
-import { createFileRoute } from "@tanstack/react-router";
-import { DataTable } from "@/components/table/DataTable";
-import { PumpDataType } from "@/data/pump_models";
-import { useGetPumpDetail, useGetDashboardStats } from "@/hook/pump/pump";
+import * as React from "react";
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import { DataTable, DataTableFacet } from "@/components/table/DataTable";
+import { PumpStatusBadge, pumpStatusTone } from "@/components/table/PumpStatusBadge";
+import { useGetPumpDetail, useGetDashboardStats, useDeletePump } from "@/hook/pump/pump";
 import {
   GearIcon,
   PersonIcon,
@@ -12,292 +13,236 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
-  DropdownMenuLabel,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
-import { Link } from "@tanstack/react-router";
-import { ArrowUpDown, MoreHorizontal } from "lucide-react";
+import { MoreHorizontal } from "lucide-react";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
-import { useDeletePump } from "@/hook/pump/pump";
 
-import { ExtendedColumnDef} from "@/types/table";
+import { ExtendedColumnDef } from "@/types/table";
+
+/** Fields of GET /pump/pump_detail used by this table. */
+type PumpRow = {
+  pump_id: number | string;
+  pump_code_name?: string | null;
+  tag_no?: string | null;
+  pump_status?: string | null;
+  pump_speed?: string | null;
+  design_impeller_dia?: string | null;
+  pump_type_name?: string | null;
+  pump_design?: string | null;
+  company_code?: string | null;
+  doc_customer?: string | null;
+  company_name_en?: string | null;
+  company_name_th?: string | null;
+  location?: string | null;
+  province?: string | null;
+  sales_area?: string | null;
+};
+
+const STATUS_VALUES = [
+  "Good condition",
+  "Acceptable for long term operation",
+  "Acceptable only for short term operation",
+  "Vibration causes damage",
+  "New add",
+];
+
+const dash = (v?: string | number | null) =>
+  v === null || v === undefined || v === "" ? "—" : String(v);
+
+function TwoLine({ main, sub, width = "max-w-[220px]" }: { main?: string | null; sub?: string | null; width?: string }) {
+  return (
+    <div className={width}>
+      <div className="truncate font-semibold" title={main ?? undefined}>
+        {dash(main)}
+      </div>
+      {sub && (
+        <div className="truncate text-xs text-muted-foreground" title={sub}>
+          {sub}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Truncate({ value, width }: { value?: string | null; width: string }) {
+  return (
+    <div className={`truncate ${width}`} title={value ?? undefined}>
+      {dash(value)}
+    </div>
+  );
+}
 
 function TotalPump() {
-  const { data: pumpDetailData } = useGetPumpDetail("");
+  const navigate = useNavigate();
+  const pumpQuery = useGetPumpDetail("");
   const { data: dashboardStats } = useGetDashboardStats();
-  const deleteMutation = useDeletePump()
-  const handlePumpDelete = (id: string) => {
-    console.log(id);
-    deleteMutation.mutate(id)
-  }
+  const deleteMutation = useDeletePump();
+  const [toDelete, setToDelete] = React.useState<PumpRow | null>(null);
 
-  const columns: ExtendedColumnDef<PumpDataType>[] = [
-    {
-      id: "action",
-      enableHiding: false,
-      label: "Action",
-      cell: ({ row }) => {
-        const row_data = row.original;
-        return (
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button variant="ghost" className="h-8 w-8 p-0">
-                <span className="sr-only">Open menu</span>
-                <MoreHorizontal />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              <DropdownMenuLabel>Actions</DropdownMenuLabel>
-              <Link
-                to={`/pump/pump_detail?id=${row_data.pump_id}`}
-              >
-                <DropdownMenuItem>View</DropdownMenuItem>
-              </Link>
-              <Link
-                to={`/analytic/report?id=${row_data.pump_id}`}
-              >
-                <DropdownMenuItem>Report</DropdownMenuItem>
-              </Link>
-              <DropdownMenuItem onClick={() => handlePumpDelete(row_data.pump_id.toString())}>Delete</DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
-        );
+  const openPump = React.useCallback(
+    (row: PumpRow) =>
+      navigate({ to: "/pump/pump_detail", search: { id: String(row.pump_id) } }),
+    [navigate],
+  );
+
+  const columns: ExtendedColumnDef<PumpRow>[] = React.useMemo(
+    () => [
+      {
+        accessorKey: "pump_code_name",
+        label: "Pump",
+        sticky: "left",
+        enableHiding: false,
+        cell: ({ row }) => (
+          <TwoLine
+            main={row.original.pump_code_name}
+            sub={row.original.tag_no ? `Tag ${row.original.tag_no}` : null}
+            width="max-w-[206px]"
+          />
+        ),
       },
-    },
-    {
-      accessorKey: "pump_code_name",
-      label: "Pump",
-      header: ({ column }) => {
-        return (
-          <Button
-            variant="ghost"
-            onClick={() => column.toggleSorting(column.getIsSorted() === "asc")}
-          >
-            Pump
-            <ArrowUpDown className="pl-2" />
-          </Button>
-        );
+      {
+        accessorKey: "pump_status",
+        label: "Status",
+        cell: ({ row }) => <PumpStatusBadge status={row.original.pump_status} />,
       },
-      cell: ({ row }) => (
-        <div className="pl-4">{row.getValue("pump_code_name")}</div>
-      ),
-    },
-    {
-      accessorKey: "pump_speed",
-      label: "Speed",
-      header: ({ column }) => {
-        return (
-          <Button
-            variant="ghost"
-            onClick={() => column.toggleSorting(column.getIsSorted() === "asc")}
-          >
-            Speed (RPM)
-            <ArrowUpDown className="pl-2" />
-          </Button>
-        );
+      {
+        accessorKey: "pump_speed",
+        label: "Speed (rpm)",
+        align: "right",
+        sortingFn: "alphanumeric",
+        cell: ({ row }) => {
+          const n = Number(row.original.pump_speed);
+          return row.original.pump_speed && !Number.isNaN(n) ? n.toLocaleString() : dash(row.original.pump_speed);
+        },
       },
-      cell: ({ row }) => (
-        <div className="pl-4">{`${row.getValue("pump_speed")}`}</div>
-      ),
-    },
-    {
-      accessorKey: "design_impeller_dia",
-      label: "Impeller Diameter",
-      header: ({ column }) => {
-        return (
-          <Button
-            variant="ghost"
-            onClick={() => column.toggleSorting(column.getIsSorted() === "asc")}
-          >
-            Impeller Diameter
-            <ArrowUpDown className="pl-2" />
-          </Button>
-        );
+      {
+        accessorKey: "design_impeller_dia",
+        label: "Impeller Ø (mm)",
+        align: "right",
+        sortingFn: "alphanumeric",
+        cell: ({ row }) => dash(row.original.design_impeller_dia),
       },
-      cell: ({ row }) => (
-        <div className="pl-4">{`${row.getValue("design_impeller_dia")}`}</div>
-      ),
-    },
-    {
-      accessorKey: "pump_type_name",
-      label: "Pump Type",
-      header: ({ column }) => {
-        return (
-          <Button
-            variant="ghost"
-            onClick={() => column.toggleSorting(column.getIsSorted() === "asc")}
-          >
-            Pump Type
-            <ArrowUpDown className="pl-2" />
-          </Button>
-        );
+      {
+        accessorKey: "pump_type_name",
+        label: "Pump type",
+        cell: ({ row }) => (
+          <span className="text-muted-foreground">{dash(row.original.pump_type_name)}</span>
+        ),
       },
-      cell: ({ row }) => (
-        <div className="pl-4">{row.getValue("pump_type_name")}</div>
-      ),
-    },
-    {
-      accessorKey: "pump_design",
-      label: "Pump Design",
-      header: ({ column }) => {
-        return (
-          <Button
-            variant="ghost"
-            onClick={() => column.toggleSorting(column.getIsSorted() === "asc")}
-          >
-            Pump Design
-            <ArrowUpDown className="pl-2" />
-          </Button>
-        );
+      {
+        accessorKey: "pump_design",
+        label: "Design",
+        cell: ({ row }) => <Truncate value={row.original.pump_design} width="max-w-[180px]" />,
       },
-      cell: ({ row }) => (
-        <div className="pl-4">{row.getValue("pump_design")}</div>
-      ),
-    },
-    {
-      accessorKey: "pump_status",
-      label: "Pump Status",
-      header: ({ column }) => {
-        return (
-          <Button
-            variant="ghost"
-            onClick={() => column.toggleSorting(column.getIsSorted() === "asc")}
-          >
-            Pump Status
-            <ArrowUpDown className="pl-2" />
-          </Button>
-        );
+      {
+        accessorKey: "company_name_en",
+        label: "Company",
+        cell: ({ row }) => (
+          <TwoLine main={row.original.company_name_en} sub={row.original.company_name_th} />
+        ),
       },
-      cell: ({ row }) => (
-        <div className="pl-4">{row.getValue("pump_status")}</div>
-      ),
-    },
-    {
-      accessorKey: "company_code",
-      label: "Company Code",
-      header: ({ column }) => {
-        return (
-          <Button
-            variant="ghost"
-            onClick={() => column.toggleSorting(column.getIsSorted() === "asc")}
-          >
-            Company Code
-            <ArrowUpDown className="pl-2" />
-          </Button>
-        );
+      {
+        accessorKey: "company_code",
+        label: "Company code",
+        cell: ({ row }) => dash(row.original.company_code),
       },
-      cell: ({ row }) => (
-        <div className="pl-4">{row.getValue("company_code")}</div>
-      ),
-    },
-    {
-      accessorKey: "doc_customer",
-      label: "Customer Note",
-      header: ({ column }) => {
-        return (
-          <Button
-            variant="ghost"
-            onClick={() => column.toggleSorting(column.getIsSorted() === "asc")}
-          >
-            Customer Note
-            <ArrowUpDown className="pl-2" />
-          </Button>
-        );
+      {
+        accessorKey: "doc_customer",
+        label: "Customer note",
+        cell: ({ row }) => <Truncate value={row.original.doc_customer} width="max-w-[180px]" />,
       },
-      cell: ({ row }) => (
-        <div className="pl-4">{row.getValue("doc_customer")}</div>
-      ),
-    },
-    {
-      accessorKey: "company_name_en",
-      label: "Company Name (Eng)",
-      header: ({ column }) => {
-        return (
-          <Button
-            variant="ghost"
-            onClick={() => column.toggleSorting(column.getIsSorted() === "asc")}
-          >
-            Company Name (Eng)
-            <ArrowUpDown className="pl-2" />
-          </Button>
-        );
+      {
+        accessorKey: "location",
+        label: "Location",
+        cell: ({ row }) => (
+          <span className="text-muted-foreground">
+            <Truncate value={row.original.location} width="max-w-[140px]" />
+          </span>
+        ),
       },
-      cell: ({ row }) => (
-        <div className="pl-4">{row.getValue("company_name_en")}</div>
-      ),
-    },
-    {
-      accessorKey: "company_name_th",
-      label: "Company Name (TH)",
-      header: ({ column }) => {
-        return (
-          <Button
-            variant="ghost"
-            onClick={() => column.toggleSorting(column.getIsSorted() === "asc")}
-          >
-            Company Name (TH)
-            <ArrowUpDown className="pl-2" />
-          </Button>
-        );
+      {
+        accessorKey: "province",
+        label: "Province",
+        cell: ({ row }) => <span className="whitespace-nowrap">{dash(row.original.province)}</span>,
       },
-      cell: ({ row }) => (
-        <div className="pl-4">{row.getValue("company_name_th")}</div>
-      ),
-    },
-    {
-      accessorKey: "location",
-      label: "Location",
-      header: ({ column }) => {
-        return (
-          <Button
-            variant="ghost"
-            onClick={() => column.toggleSorting(column.getIsSorted() === "asc")}
-          >
-            Location
-            <ArrowUpDown className="pl-2" />
-          </Button>
-        );
+      {
+        accessorKey: "sales_area",
+        label: "Sale area",
+        cell: ({ row }) => <span className="whitespace-nowrap">{dash(row.original.sales_area)}</span>,
       },
-      cell: ({ row }) => <div className="pl-4">{row.getValue("location")}</div>,
-    },
-    {
-      accessorKey: "province",
-      label: "Province",
-      header: ({ column }) => {
-        return (
-          <Button
-            variant="ghost"
-            onClick={() => column.toggleSorting(column.getIsSorted() === "asc")}
-          >
-            Province
-            <ArrowUpDown className="pl-2" />
-          </Button>
-        );
+      {
+        id: "action",
+        label: "Actions",
+        sticky: "right",
+        enableHiding: false,
+        enableSorting: false,
+        cell: ({ row }) => {
+          const p = row.original;
+          return (
+            <DropdownMenu modal={false}>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  variant="ghost"
+                  className="h-8 w-8 p-0"
+                  aria-label={`Row actions for ${p.pump_code_name ?? "pump"}`}
+                >
+                  <MoreHorizontal className="h-4 w-4" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-40">
+                <DropdownMenuItem onSelect={() => openPump(p)}>View details</DropdownMenuItem>
+                <DropdownMenuItem asChild>
+                  <Link to="/analytic/report" search={{ id: String(p.pump_id) }}>
+                    Reports
+                  </Link>
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem
+                  className="text-destructive focus:text-destructive"
+                  onSelect={() => setToDelete(p)}
+                >
+                  Delete
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          );
+        },
       },
-      cell: ({ row }) => (
-        <div className="pl-4">{row.getValue("province")}</div>
-      ),
-    },
-    {
-      accessorKey: "sales_area",
-      label: "Sale Area",
-      header: ({ column }) => {
-        return (
-          <Button
-            variant="ghost"
-            onClick={() => column.toggleSorting(column.getIsSorted() === "asc")}
-          >
-            Sale Area
-            <ArrowUpDown className="pl-2" />
-          </Button>
-        );
+    ],
+    [openPump],
+  );
+
+  const facets: DataTableFacet[] = React.useMemo(
+    () => [
+      {
+        column: "pump_status",
+        title: "Status",
+        options: STATUS_VALUES.map((v) => ({ value: v, label: pumpStatusTone(v).label })),
       },
-      cell: ({ row }) => (
-        <div className="pl-4">{row.getValue("sales_area")}</div>
-      ),
-    },
-  ];
+      { column: "province", title: "Province" },
+      { column: "sales_area", title: "Sale area" },
+    ],
+    [],
+  );
+
+  const confirmDelete = () => {
+    if (!toDelete) return;
+    deleteMutation.mutate(String(toDelete.pump_id), {
+      onSettled: () => setToDelete(null),
+    });
+  };
+
   return (
     <div className="w-full space-y-4 p-0 md:p-8 md:pt-6">
       <div className="flex items-center justify-between">
@@ -369,19 +314,53 @@ function TotalPump() {
         </Card>
       </div>
 
-      <div className="flex flex-col gap-4 max-w-full w-full">
-        <Card className="w-full flex flex-col gap-4 p-4 overflow-x-hidden">
-          {pumpDetailData ? (
-            <DataTable
-              data={pumpDetailData}
-              columns={columns}
-              search={["pump_code_name", "pump_status"]}
-            />
-          ) : (
-            <div>Error</div>
-          )}
-        </Card>
-      </div>
+      <Card className="w-full min-w-0 p-5">
+        <DataTable
+          data={pumpQuery.data}
+          columns={columns}
+          search={["pump_code_name", "tag_no", "company_name_en", "company_name_th", "company_code"]}
+          searchPlaceholder="Search pump, tag or company…"
+          facets={facets}
+          hiddenColumns={["company_code", "doc_customer"]}
+          itemLabel="pumps"
+          pageSize={10}
+          isLoading={pumpQuery.isLoading}
+          error={pumpQuery.error}
+          onRetry={() => pumpQuery.refetch()}
+          emptyTitle="No pumps yet"
+          emptyDescription="Add the first pump to start monitoring."
+          emptyAction={
+            <Link to="/pump/detail">
+              <Button size="sm">Add Pump</Button>
+            </Link>
+          }
+        />
+      </Card>
+
+      <Dialog open={!!toDelete} onOpenChange={(open) => !open && setToDelete(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Delete this pump?</DialogTitle>
+            <DialogDescription>
+              {toDelete?.pump_code_name ?? "This pump"}
+              {toDelete?.tag_no ? ` (Tag ${toDelete.tag_no})` : ""} and its data will be removed.
+              This can’t be undone.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setToDelete(null)}>
+              Cancel
+            </Button>
+            <Button
+              variant="destructive"
+              onClick={confirmDelete}
+              disabled={deleteMutation.isPending}
+            >
+              {deleteMutation.isPending ? "Deleting…" : "Delete"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

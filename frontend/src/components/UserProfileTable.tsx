@@ -36,7 +36,7 @@ const sortableColumn = (
       <ArrowUpDown className="pl-2" />
     </Button>
   ),
-  cell: ({ row }) => <div className="pl-4">{row.getValue(key) ?? "-"}</div>,
+  cell: ({ row }) => <div>{row.getValue(key) ?? "-"}</div>,
 });
 
 const dateColumn = (
@@ -47,7 +47,7 @@ const dateColumn = (
   cell: ({ row }) => {
     const value = row.getValue(key) as string | null;
     return (
-      <div className="pl-4">
+      <div>
         {value ? new Date(value).toLocaleString("en-GB") : "-"}
       </div>
     );
@@ -92,7 +92,7 @@ export function UserProfileTable({
           </Link>
         </div>
       </div>
-      <Card className="px-6 w-full max-w-full overflow-x-hidden">
+      <Card className="p-6 w-full max-w-full overflow-x-hidden">
         {isLoading ? (
           <div className="py-6 text-sm text-muted-foreground">Loading...</div>
         ) : isError || !Array.isArray(users) ? (

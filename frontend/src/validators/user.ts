@@ -31,12 +31,12 @@ export const ContactOutSchema = z.object({
 
 export const UserOutSchema = z.object({
     user_email: z.string().email({ message: "Invalid email address"}),
-    user_username: z.string(),
+    user_username: z.string().trim().min(1, "Required"),
     user_password: z.string().min(8, {message: "Password must be at least 8 characters long"}),
-    user_password_re: z.string(),
-    user_name: z.string(),
-    user_company_code: z.string(),
-    user_role: z.string(),
+    user_password_re: z.string().min(1, "Type the password again"),
+    user_name: z.string().trim().min(1, "Required"),
+    user_company_code: z.string().trim().min(1, "Pick a company"),
+    user_role: z.string().min(1, "Choose a role"),
     show_name_th: z.string().optional(),
     show_name_en: z.string().optional(),
     show_department: z.string().optional(),

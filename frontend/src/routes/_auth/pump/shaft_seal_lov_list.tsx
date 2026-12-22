@@ -40,7 +40,7 @@ const ShaftSealTable = () => {
       },
       label: "Shaft/Seal Code Name",
       cell: ({ row }) => {
-        return <div className="pl-4">{row.getValue("shaft_seal_code_name")}</div>;
+        return <div>{row.getValue("shaft_seal_code_name")}</div>;
       },
     },
     {
@@ -58,7 +58,7 @@ const ShaftSealTable = () => {
       },
       label: "Shaft/Seal Design",
       cell: ({ row }) => {
-        return <div className="pl-4">{row.getValue("shaft_seal_design")}</div>;
+        return <div>{row.getValue("shaft_seal_design")}</div>;
       },
     },
     {
@@ -76,7 +76,7 @@ const ShaftSealTable = () => {
       },
       label: "Shaft/Seal Brand",
       cell: ({ row }) => {
-        return <div className="pl-4">{row.getValue("shaft_seal_brand")}</div>;
+        return <div>{row.getValue("shaft_seal_brand")}</div>;
       },
     },
     {
@@ -94,7 +94,7 @@ const ShaftSealTable = () => {
       },
       label: "Shaft/Seal Model",
       cell: ({ row }) => {
-        return <div className="pl-4">{row.getValue("shaft_seal_model")}</div>;
+        return <div>{row.getValue("shaft_seal_model")}</div>;
       },
     },
     {
@@ -112,7 +112,7 @@ const ShaftSealTable = () => {
       },
       label: "Shaft/Seal Material",
       cell: ({ row }) => {
-        return <div className="pl-4">{row.getValue("shaft_seal_material")}</div>;
+        return <div>{row.getValue("shaft_seal_material")}</div>;
       },
     },
     {
@@ -130,7 +130,7 @@ const ShaftSealTable = () => {
       },
       label: "Shaft/Seal API Plan",
       cell: ({ row }) => {
-        return <div className="pl-4">{row.getValue("mechanical_seal_api_plan")}</div>;
+        return <div>{row.getValue("mechanical_seal_api_plan")}</div>;
       },
     },
     {
@@ -148,7 +148,7 @@ const ShaftSealTable = () => {
       },
       label: "Created by",
       cell: ({ row }) => (
-        <div className="pl-4">{row.getValue("created_by")}</div>
+        <div>{row.getValue("created_by")}</div>
       ),
     },
     {
@@ -172,7 +172,7 @@ const ShaftSealTable = () => {
           month: "2-digit",
           year: "numeric",
         });
-        return <div className="pl-4">{dateFormatted}</div>;
+        return <div>{dateFormatted}</div>;
       },
     },
     {
@@ -190,7 +190,7 @@ const ShaftSealTable = () => {
       },
       label: "Updated by",
       cell: ({ row }) => (
-        <div className="pl-4">{row.getValue("updated_by")}</div>
+        <div>{row.getValue("updated_by")}</div>
       ),
     },
     {
@@ -234,7 +234,7 @@ const ShaftSealTable = () => {
           </Link>
         </div>
       </div>
-      <Card className="px-6 w-full max-w-full overflow-x-hidden">
+      <Card className="p-6 w-full max-w-full overflow-x-hidden">
         {shaftSealData ? (
           <DataTable data={shaftSealData} columns={columns} search={"shaft_seal_code_name"} />
         ) : (

@@ -1,3 +1,4 @@
+import { optionalNumber } from "./pump";
 import { z } from "zod";
 
 export const EngineerReportCheckSchema = z.object({
@@ -139,11 +140,11 @@ export const EngineerReportCheckVibrationSchema = z.object({
     d_motor_nde_h : z.string().optional(),
     d_motor_nde_v : z.string().optional(),
     d_motor_nde_a : z.string().optional(),
-    temp_pump_nde : z.string().optional(),
-    temp_pump_de : z.string().optional(),
-    temp_motor_nde : z.string().optional(),
-    temp_motor_de : z.string().optional(),
-    env_vibration : z.string().optional(),
+    temp_pump_nde : optionalNumber(),
+    temp_pump_de : optionalNumber(),
+    temp_motor_nde : optionalNumber(),
+    temp_motor_de : optionalNumber(),
+    env_vibration : optionalNumber(),
 })
 
 export const EngineerReportCheckVisualSchema = z.object({

@@ -1,3 +1,4 @@
+import { FormLoader } from "@/components/common/FormLoader";
 import { z } from "zod";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useNavigate } from "@tanstack/react-router";
@@ -66,7 +67,8 @@ import { HeadFlowGraph } from "@/components/chart/HeadFlowGraph";
 
 export default function PumpList({ editId }: { editId?: string } = {}) {
   const isEditMode = !!editId;
-  const { data: existingPumpData } = useGetPumpDetail(editId ?? null);
+  const existingPumpDataQuery = useGetPumpDetail(editId ?? null);
+  const { data: existingPumpData } = existingPumpDataQuery;
   const navigate = useNavigate();
   /* Setup state and variable */
   /* page state */
@@ -104,23 +106,30 @@ export default function PumpList({ editId }: { editId?: string } = {}) {
   const [pumpDetailLOVData, setPumpDetailLOVData] =
     useState<PumpDetailLOVResponse[]>();
   /* Dropdown option from pump data */
-  const { data: mediaData } = useGetMediaLOVData("") as {
+  const mediaDataQuery = useGetMediaLOVData("");
+  const { data: mediaData } = mediaDataQuery as {
     data: MediaLOVResponse[];
   };
   const { data: companyData } = useGetCompanyDetailByCode(CompanyCode);
-  const { data: pumpDetailLOVResponse } = useGetPumpDetailLOV("");
-  const { data: pumpMatLOVResponse } = useGetMaterialDetailLOV("") as {
+  const pumpDetailLOVResponseQuery = useGetPumpDetailLOV("");
+  const { data: pumpDetailLOVResponse } = pumpDetailLOVResponseQuery;
+  const pumpMatLOVResponseQuery = useGetMaterialDetailLOV("");
+  const { data: pumpMatLOVResponse } = pumpMatLOVResponseQuery as {
     data: PumpMatLOVResponse[];
   };
-  const { data: pumpShaftSealLOVResponse } = useGetShaftSealDetailLOV("") as {
+  const pumpShaftSealLOVResponseQuery = useGetShaftSealDetailLOV("");
+  const { data: pumpShaftSealLOVResponse } = pumpShaftSealLOVResponseQuery as {
     data: PumpShaftSealLOVResponse[];
   };
-  const { data: pumpMotorLOVResponse } = useGetMotorDetailLOV("") as {
+  const pumpMotorLOVResponseQuery = useGetMotorDetailLOV("");
+  const { data: pumpMotorLOVResponse } = pumpMotorLOVResponseQuery as {
     data: MotorDetailLOVResponse[];
   };
   /* Dropdown option from LOV */
-  const { data: pumpLOVResponse } = useGetAllPumpLOVData();
-  const { data: pumpUnitLOVResponse } = useGetAllUnitLOVData();
+  const pumpLOVResponseQuery = useGetAllPumpLOVData();
+  const { data: pumpLOVResponse } = pumpLOVResponseQuery;
+  const pumpUnitLOVResponseQuery = useGetAllUnitLOVData();
+  const { data: pumpUnitLOVResponse } = pumpUnitLOVResponseQuery;
 
   /* Mapping Data for drop down option */
   useEffect(() => {
@@ -159,7 +168,7 @@ export default function PumpList({ editId }: { editId?: string } = {}) {
       setPumpUnitLOVData(newPumpUnitLOVData);
       setMediaLOVData(newMediaLOVData);
     }
-  }, [pumpLOVResponse, mediaData]);
+  }, [pumpLOVResponse, pumpUnitLOVResponse, pumpMatLOVResponse, mediaData]);
 
   const getFormData = (key: string) =>
     isEditMode ? {} : JSON.parse(localStorage.getItem(key) || "{}");
@@ -846,6 +855,7 @@ export default function PumpList({ editId }: { editId?: string } = {}) {
           </TabsTrigger>
         </TabsList>
       </div>
+      <FormLoader items={[{ label: "Pump data", query: existingPumpDataQuery }, { label: "Media list", query: mediaDataQuery }, { label: "Pump detail list", query: pumpDetailLOVResponseQuery }, { label: "Material list", query: pumpMatLOVResponseQuery }, { label: "Shaft seal list", query: pumpShaftSealLOVResponseQuery }, { label: "Motor list", query: pumpMotorLOVResponseQuery }, { label: "Pump LOV list", query: pumpLOVResponseQuery }, { label: "Unit list", query: pumpUnitLOVResponseQuery }]} sections={3} rows={6}>
       <Card className="w-full mt-5">
         <CardContent>
           {/* Pump Details */}
@@ -6503,6 +6513,7 @@ export default function PumpList({ editId }: { editId?: string } = {}) {
           </TabsContent>
         </CardContent>
       </Card>
+      </FormLoader>
     </Tabs>
   );
 }

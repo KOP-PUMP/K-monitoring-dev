@@ -1,30 +1,16 @@
-import { createFileRoute } from "@tanstack/react-router";
-
+import * as React from "react";
+import { createFileRoute, Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { z } from "zod";
-
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { useSearch } from "@tanstack/react-router";
-import { Button } from "@/components/ui/button";
-import toast from "react-hot-toast";
-import {
-  Form,
-  FormControl,
-  FormDescription,
-  FormField,
-  FormItem,
-  FormLabel,
-  FormMessage,
-} from "@/components/ui/form";
-import { Combobox, ComboboxItemProps } from "@/components/common/ComboBox";
-import { Input } from "@/components/ui/input";
+import { ArrowLeft } from "lucide-react";
+
+import { Form } from "@/components/ui/form";
+import { FormLoader } from "@/components/common/FormLoader";
+import { NumberField, TextField } from "@/components/form/fields";
+import { FormSection } from "@/components/form/FormSection";
+import { ErrorSummary, LeaveGuard, SaveBar } from "@/components/form/FormActions";
 import { AddingMediaLOVSchema } from "@/validators/pump";
-import { useSettings } from "@/lib/settings";
-import { FormBox } from "@/components/common/FormBox";
-import { Card, CardContent } from "@/components/ui/card";
-import { PlusCircle } from "lucide-react";
-import { Link } from "@tanstack/react-router";
-import { useEffect, useState } from "react";
 import {
   useGetMediaLOVData,
   useUpdateMediaLOV,
@@ -33,382 +19,257 @@ import {
 } from "@/hook/pump/pump";
 import { MediaLOVResponse } from "@/types/pump/pumps";
 
-function MediaLOVEdit() {
-  // Unit form setup
-  const localstorage = window.localStorage.getItem("user");
-  const userData = localstorage !== null ? JSON.parse(localstorage) : null;
-  const mediaLOVForm = useForm<z.infer<typeof AddingMediaLOVSchema>>({
-    resolver: zodResolver(AddingMediaLOVSchema),
-  });
-  const { data: pumpUnitLOVResponse } = useGetAllUnitLOVData();
-  const [pumpUnitLOVData, setPumpUnitLOVData] = useState<ComboboxItemProps[]>();
+type MediaForm = z.infer<typeof AddingMediaLOVSchema>;
 
-  useEffect(() => {
-    if (pumpUnitLOVResponse) {
-      const newPumpUnitLOVData = pumpUnitLOVResponse.map((data) => {
-        return {
-          type_name: data.type_name,
-          product_name: data.product_name,
-          value: data.data_value,
-          label: data.data_value,
-        };
-      });
-      setPumpUnitLOVData(newPumpUnitLOVData);
-    }
+const EMPTY: MediaForm = {
+  media_name: "",
+  media_density: "",
+  media_density_unit: "",
+  media_viscosity: "",
+  media_viscosity_unit: "",
+  media_concentration_percentage: "",
+  operating_temperature: "",
+  vapor_pressure: "",
+  vapor_pressure_unit: "",
+};
+
+/** Field labels, in page order — used by the error summary. */
+const LABELS: Record<string, string> = {
+  media_name: "Media name",
+  media_concentration_percentage: "Concentration",
+  media_density: "Density",
+  media_density_unit: "Density unit",
+  media_viscosity: "Viscosity",
+  media_viscosity_unit: "Viscosity unit",
+  vapor_pressure: "Vapor pressure",
+  vapor_pressure_unit: "Vapor pressure unit",
+  operating_temperature: "Operating temperature",
+};
+
+function MediaLOVEdit() {
+  const navigate = useNavigate();
+  const { id } = useSearch({ from: "/_auth/pump/media_lov_edit" });
+  const userData = React.useMemo(() => {
+    const raw = window.localStorage.getItem("user");
+    return raw ? JSON.parse(raw) : null;
   }, []);
 
-  const { id } = useSearch({ from: "/_auth/pump/media_lov_edit" });
-  const { data } = useGetMediaLOVData(id) as {data: MediaLOVResponse};
+  const form = useForm<MediaForm>({
+    resolver: zodResolver(AddingMediaLOVSchema),
+    defaultValues: EMPTY,
+  });
 
-  useEffect(() => {
-    if (id && data) {
-      mediaLOVForm.setValue("media_name", data?.media_name ?? "");
-      mediaLOVForm.setValue("media_density", data?.media_density ?? "");
-      mediaLOVForm.setValue(
-        "media_density_unit",
-        data?.media_density_unit ?? ""
-      );
-      mediaLOVForm.setValue("media_viscosity", data?.media_viscosity ?? "");
-      mediaLOVForm.setValue(
-        "media_viscosity_unit",
-        data?.media_viscosity_unit ?? ""
-      );
-      mediaLOVForm.setValue(
-        "media_concentration_percentage",
-        data?.media_concentration_percentage ?? ""
-      );
-      mediaLOVForm.setValue(
-        "operating_temperature",
-        data?.operating_temperature ?? ""
-      );
-      mediaLOVForm.setValue("vapor_pressure", data?.vapor_pressure ?? "");
-      mediaLOVForm.setValue(
-        "vapor_pressure_unit",
-        data?.vapor_pressure_unit ?? ""
-      );
-    }
-  }, [id, data]);
+  const unitQuery = useGetAllUnitLOVData();
+  const recordQuery = useGetMediaLOVData(id);
+  const record = (id ? recordQuery.data : undefined) as MediaLOVResponse | undefined;
 
-  const handleLOVDataFilter = (name: string, type: string) => {
-    /* if (type === "pump_data") {
-      const filterData = pumpLOVData?.filter((data) => {
-        return data.product_name === name;
-      });
-      return filterData;
-    } */
-    if (type === "pump_unit") {
-      const filterData = pumpUnitLOVData?.filter((data) => {
-        return data.product_name == name;
-      });
-      return filterData;
-    }
-  };
+  // Load the saved record as the form's starting point (so "unsaved changes" is measured from it).
+  React.useEffect(() => {
+    if (!id || !record) return;
+    form.reset({
+      media_name: record.media_name ?? "",
+      media_density: record.media_density ?? "",
+      media_density_unit: record.media_density_unit ?? "",
+      media_viscosity: record.media_viscosity ?? "",
+      media_viscosity_unit: record.media_viscosity_unit ?? "",
+      media_concentration_percentage: record.media_concentration_percentage ?? "",
+      operating_temperature: record.operating_temperature ?? "",
+      vapor_pressure: record.vapor_pressure ?? "",
+      vapor_pressure_unit: record.vapor_pressure_unit ?? "",
+    });
+  }, [id, record, form]);
 
+  const unitsFor = React.useCallback(
+    (group: string) =>
+      (unitQuery.data ?? [])
+        .filter((u: { product_name?: string | null }) => u.product_name === group)
+        .map((u: { data_value?: string | null }) => u.data_value ?? "")
+        .filter(Boolean)
+        .map((v: string) => ({ value: v, label: v })),
+    [unitQuery.data],
+  );
 
-  const { showDescriptions } = useSettings();
-
-  //Get data for update when URL has id for update data
   const createMutation = useCreateMediaLOV();
   const updateMutation = useUpdateMediaLOV();
+  const saving = createMutation.isPending || updateMutation.isPending;
 
-  const handleUnitSubmit = (values: z.infer<typeof AddingMediaLOVSchema>) => {
-    const addData = {
-      media_name: values.media_name,
-      media_density: values.media_density,
-      media_density_unit: values.media_density_unit,
-      media_viscosity: values.media_viscosity,
-      media_viscosity_unit: values.media_viscosity_unit,
-      media_concentration_percentage: values.media_concentration_percentage,
-      operating_temperature: values.operating_temperature,
-      vapor_pressure: values.vapor_pressure,
-      vapor_pressure_unit: values.vapor_pressure_unit,
-      updated_at: new Date().toISOString(),
-      updated_by: userData?.user.user_email,
+  // After creating, leave for the list once the guard has seen the clean form.
+  const [leaving, setLeaving] = React.useState(false);
+  React.useEffect(() => {
+    if (leaving) navigate({ to: "/pump/media_lov_list" });
+  }, [leaving, navigate]);
+
+  const onSubmit = async (values: MediaForm) => {
+    const now = new Date().toISOString();
+    const payload = {
+      ...values,
+      updated_at: now,
+      updated_by: userData?.user?.user_email,
     };
-    if (!id) {
-      createMutation.mutate({
-        ...addData,
-        created_at: new Date().toISOString(),
-        created_by: userData?.user.user_email,
-      });
-    } else {
-      updateMutation.mutate({
-        id,
-        data: addData,
-      });
+    try {
+      if (id) {
+        await updateMutation.mutateAsync({ id, data: payload });
+        form.reset(values); // saved: this is the new clean state
+      } else {
+        await createMutation.mutateAsync({
+          ...payload,
+          created_at: now,
+          created_by: userData?.user?.user_email,
+        });
+        form.reset(values);
+        setLeaving(true);
+      }
+    } catch {
+      // The hook already shows an error toast; keep the user's input.
     }
   };
 
+  const c = form.control;
+
   return (
-    <div className="flex-1 space-y-4 p-8 pt-6">
-      <div className="flex items-center justify-between space-y-2">
-        <h2 className="text-3xl font-bold tracking-tight">
-          {id ? "Updating Media" : "Adding Media"}
-        </h2>
-        <Link to="/pump/media_lov_list">Back</Link>
+    <div className="flex-1 space-y-4 px-0 pb-24 pt-2 md:px-2 xl:px-6">
+      <div className="space-y-2">
+        <Link
+          to="/pump/media_lov_list"
+          className="inline-flex items-center gap-1.5 text-[13px] text-muted-foreground/80 hover:text-foreground"
+        >
+          <ArrowLeft className="h-3.5 w-3.5" /> Back to Media Data
+        </Link>
+        <div>
+          <h2 className="text-2xl font-bold tracking-tight xl:text-3xl">
+            {id ? "Edit media" : "Add media"}
+          </h2>
+          {id && record?.media_name && (
+            <p className="mt-1 text-sm text-muted-foreground/80">Media Data · {record.media_name}</p>
+          )}
+        </div>
       </div>
 
-      <Card className="w-full mt-5">
-        <CardContent>
-          <Form {...mediaLOVForm}>
-            <form
-              onSubmit={mediaLOVForm.handleSubmit(
-                handleUnitSubmit,
-                (errors) => {
-                  console.log("Validation Errors:", [
-                    errors,
-                    mediaLOVForm.getValues(),
-                  ]);
-                  toast.error("Validation Errors");
-                }
-              )}
-            >
-              <div className="text-foreground dark:text-foreground grow flex-1">
-                <FormBox field="Media Information">
-                  <div className="space-y-2">
-                    <FormField
-                      control={mediaLOVForm.control}
-                      name="media_name"
-                      render={({ field }) => (
-                        <FormItem>
-                          <div className="flex items-center">
-                            <FormLabel className="w-2/12">Media name</FormLabel>
-                            <FormControl>
-                              <Input
-                                placeholder="E.g. Water (30C) or Oil (60C)"
-                                {...field}
-                                className="h-7"
-                              />
-                            </FormControl>
-                          </div>
-                          {showDescriptions && (
-                            <FormDescription>
-                              This is the Shaft.
-                            </FormDescription>
-                          )}
-                          <FormMessage />
-                        </FormItem>
-                      )}
-                    />
-                    <FormField
-                      control={mediaLOVForm.control}
-                      name="media_density_unit"
-                      render={({ field: Field }) => (
-                        <FormItem>
-                          <div className="w-full flex items-center">
-                            <FormLabel className="w-32 lg:w-44">
-                              Media Density
-                            </FormLabel>
-                            <div className="w-full flex gap-2">
-                              <FormField
-                                control={mediaLOVForm.control}
-                                name="media_density"
-                                render={({ field: Field }) => (
-                                  <FormControl className="w-full">
-                                    <Input
-                                      placeholder="Media Density"
-                                      {...Field}
-                                    />
-                                  </FormControl>
-                                )}
-                              />
-                              <FormControl className="md:max-w-[500px]">
-                                <Combobox
-                                  className="min-w-[86px]"
-                                  items={
-                                    handleLOVDataFilter(
-                                      "unit_density",
-                                      "pump_unit"
-                                    ) || []
-                                  } // Dropdown options
-                                  label={
-                                    mediaLOVForm.getValues("media_density_unit")
-                                      ? mediaLOVForm.getValues(
-                                          "media_density_unit"
-                                        )
-                                      : "Select"
-                                  }
-                                  onChange={(value) => {
-                                    Field.onChange(value); // Update form state
-                                  }}
-                                />
-                              </FormControl>
-                            </div>
-                          </div>
-
-                          <FormMessage />
-                        </FormItem>
-                      )}
-                    />
-                    <FormField
-                      control={mediaLOVForm.control}
-                      name="media_viscosity_unit"
-                      render={({ field: Field }) => (
-                        <FormItem>
-                          <div className="w-full flex items-center">
-                            <FormLabel className="w-32 lg:w-44">
-                              Media Viscosity
-                            </FormLabel>
-                            <div className="w-full flex gap-2">
-                              <FormField
-                                control={mediaLOVForm.control}
-                                name="media_viscosity"
-                                render={({ field: Field }) => (
-                                  <FormControl className="w-full">
-                                    <Input
-                                      placeholder="Media Viscosity"
-                                      {...Field}
-                                    />
-                                  </FormControl>
-                                )}
-                              />
-                              <FormControl className="md:max-w-[500px]">
-                                <Combobox
-                                  className="min-w-[86px]"
-                                  items={
-                                    handleLOVDataFilter(
-                                      "unit_viscosity",
-                                      "pump_unit"
-                                    ) || []
-                                  } // Dropdown options
-                                  label={
-                                    mediaLOVForm.getValues(
-                                      "media_viscosity_unit"
-                                    )
-                                      ? mediaLOVForm.getValues(
-                                          "media_viscosity_unit"
-                                        )
-                                      : "Select"
-                                  }
-                                  onChange={(value) => {
-                                    Field.onChange(value); // Update form state
-                                  }}
-                                />
-                              </FormControl>
-                            </div>
-                          </div>
-
-                          <FormMessage />
-                        </FormItem>
-                      )}
-                    />
-                    <FormField
-                      control={mediaLOVForm.control}
-                      name="media_concentration_percentage"
-                      render={({ field }) => (
-                        <FormItem>
-                          <div className="flex items-center">
-                            <FormLabel className="w-2/12 ">
-                              Concentration Percentage
-                            </FormLabel>
-                            <FormControl>
-                              <Input
-                                placeholder="E.g. 0 - 100"
-                                {...field}
-                                className="h-7"
-                              />
-                            </FormControl>
-                          </div>
-                          {showDescriptions && (
-                            <FormDescription>
-                              This is the Shaft.
-                            </FormDescription>
-                          )}
-                          <FormMessage />
-                        </FormItem>
-                      )}
-                    />
-                    <FormField
-                      control={mediaLOVForm.control}
-                      name="operating_temperature"
-                      render={({ field }) => (
-                        <FormItem>
-                          <div className="flex items-center">
-                            <FormLabel className="w-2/12 ">
-                              Operating Temperature (°C)
-                            </FormLabel>
-                            <FormControl>
-                              <Input
-                                placeholder="E.g. 30 or 70"
-                                {...field}
-                                className="h-7"
-                              />
-                            </FormControl>
-                          </div>
-                          {showDescriptions && (
-                            <FormDescription>
-                              This is the Shaft.
-                            </FormDescription>
-                          )}
-                          <FormMessage />
-                        </FormItem>
-                      )}
-                    />
-                    <FormField
-                      control={mediaLOVForm.control}
-                      name="vapor_pressure_unit"
-                      render={({ field: Field }) => (
-                        <FormItem>
-                          <div className="w-full flex items-center">
-                            <FormLabel className="w-32 lg:w-44">
-                              Vapor Pressure
-                            </FormLabel>
-                            <div className="w-full flex gap-2">
-                              <FormField
-                                control={mediaLOVForm.control}
-                                name="vapor_pressure"
-                                render={({ field: Field }) => (
-                                  <FormControl className="w-full">
-                                    <Input
-                                      placeholder="Vapor Pressure"
-                                      {...Field}
-                                    />
-                                  </FormControl>
-                                )}
-                              />
-                              <FormControl className="md:max-w-[500px]">
-                                <Combobox
-                                  className="min-w-[86px]"
-                                  items={
-                                    handleLOVDataFilter(
-                                      "unit_pressure",
-                                      "pump_unit"
-                                    ) || []
-                                  } // Dropdown options
-                                  label={
-                                    mediaLOVForm.getValues(
-                                      "vapor_pressure_unit"
-                                    )
-                                      ? mediaLOVForm.getValues(
-                                          "vapor_pressure_unit"
-                                        )
-                                      : "Select"
-                                  }
-                                  onChange={(value) => {
-                                    Field.onChange(value); // Update form state
-                                  }}
-                                />
-                              </FormControl>
-                            </div>
-                          </div>
-
-                          <FormMessage />
-                        </FormItem>
-                      )}
-                    />
-                  </div>
-                  <Button size="sm" className="sm:w-28 gap-1 " type="submit">
-                    <PlusCircle className="h-3.5 w-3.5" />
-                    <span className=" sm:whitespace-nowrap">
-                      {id ? "Update Media" : "Add Media"}
-                    </span>
-                  </Button>
-                </FormBox>
+      <FormLoader
+        items={[
+          { label: "Media data", query: recordQuery },
+          { label: "Unit list", query: unitQuery },
+        ]}
+        sections={2}
+        rows={3}
+      >
+        <Form {...form}>
+          <form onSubmit={form.handleSubmit(onSubmit)} noValidate>
+            <div className="overflow-hidden rounded-xl border border-border/70 bg-card text-foreground shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
+              <div className="flex flex-wrap items-center justify-between gap-2 px-5 pt-4 text-[13px] text-muted-foreground/80 md:px-6">
+                <span>
+                  Fields marked <span className="text-destructive">*</span> are required
+                </span>
+                {record?.updated_at && (
+                  <span className="text-xs">
+                    Last updated {record.updated_by ? `by ${record.updated_by} ` : ""}·{" "}
+                    {new Date(record.updated_at).toLocaleString()}
+                  </span>
+                )}
               </div>
-            </form>
-          </Form>
-        </CardContent>
-      </Card>
+              <ErrorSummary form={form} labels={LABELS} className="mx-5 mt-4 md:mx-6" />
+
+              <FormSection
+                first
+                number={1}
+                title="General"
+                control={c}
+                fields={["media_name", "media_concentration_percentage"]}
+                required={["media_name"]}
+              >
+                <TextField
+                  control={c}
+                  name="media_name"
+                  label="Media name"
+                  required
+                  placeholder="e.g. Water (30C) or Oil (60C)"
+                  help="Shown in the pump wizard’s Media dropdown"
+                  className="xl:col-span-2"
+                />
+                <NumberField
+                  control={c}
+                  name="media_concentration_percentage"
+                  label="Concentration"
+                  optional
+                  unit="%"
+                  placeholder="0 – 100"
+                />
+              </FormSection>
+
+              <FormSection
+                number={2}
+                title="Physical properties"
+                description="Values at the operating temperature."
+                control={c}
+                fields={[
+                  "media_density",
+                  "media_density_unit",
+                  "media_viscosity",
+                  "media_viscosity_unit",
+                  "vapor_pressure",
+                  "vapor_pressure_unit",
+                  "operating_temperature",
+                ]}
+                required={[
+                  "media_density",
+                  "media_density_unit",
+                  "media_viscosity",
+                  "media_viscosity_unit",
+                  "vapor_pressure",
+                  "vapor_pressure_unit",
+                  "operating_temperature",
+                ]}
+              >
+                <NumberField
+                  control={c}
+                  name="media_density"
+                  label="Density"
+                  required
+                  placeholder="e.g. 998"
+                  unitName="media_density_unit"
+                  unitOptions={unitsFor("unit_density")}
+                />
+                <NumberField
+                  control={c}
+                  name="media_viscosity"
+                  label="Viscosity"
+                  required
+                  placeholder="e.g. 0.8"
+                  unitName="media_viscosity_unit"
+                  unitOptions={unitsFor("unit_viscosity")}
+                />
+                <NumberField
+                  control={c}
+                  name="vapor_pressure"
+                  label="Vapor pressure"
+                  required
+                  placeholder="e.g. 0.03"
+                  unitName="vapor_pressure_unit"
+                  unitOptions={unitsFor("unit_pressure")}
+                />
+                <NumberField
+                  control={c}
+                  name="operating_temperature"
+                  label="Operating temperature"
+                  required
+                  unit="°C"
+                  placeholder="e.g. 30"
+                />
+              </FormSection>
+            </div>
+
+            <SaveBar
+              form={form}
+              saving={saving}
+              saveLabel={id ? "Save media" : "Add media"}
+              allowCleanSave={!id}
+              onCancel={() => navigate({ to: "/pump/media_lov_list" })}
+            />
+          </form>
+        </Form>
+      </FormLoader>
+
+      <LeaveGuard when={form.formState.isDirty && !saving && !leaving} />
     </div>
   );
 }

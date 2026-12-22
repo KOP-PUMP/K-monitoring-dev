@@ -1,26 +1,14 @@
-import { createFileRoute } from "@tanstack/react-router";
-
+import * as React from "react";
+import { createFileRoute, useSearch } from "@tanstack/react-router";
 import { z } from "zod";
-
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { useSearch } from "@tanstack/react-router";
-import { Button } from "@/components/ui/button";
-import toast from "react-hot-toast";
-import {
-  Form,
-  FormControl,
-  FormField,
-  FormItem,
-  FormLabel,
-} from "@/components/ui/form";
-import { Input } from "@/components/ui/input";
+
+import { EditPage } from "@/components/form/EditPage";
+import { FormSection } from "@/components/form/FormSection";
+import { TextField } from "@/components/form/fields";
+import { lastUpdated } from "@/components/form/utils";
 import { PumpMatLOVSchema } from "@/validators/pump";
-import { FormBox } from "@/components/common/FormBox";
-import { Card, CardContent } from "@/components/ui/card";
-import { PlusCircle } from "lucide-react";
-import { Link } from "@tanstack/react-router";
-import { useEffect } from "react";
 import {
   useGetMaterialDetailLOV,
   useUpdateMaterialLOV,
@@ -28,357 +16,104 @@ import {
 } from "@/hook/pump/pump";
 import { PumpMatLOVResponse } from "@/types/pump/pumps";
 
+type MaterialForm = z.infer<typeof PumpMatLOVSchema>;
+
+const FIELDS = [
+  ["mat_code_name", "Material code name"],
+  ["pump_type_mat", "Pump material type"],
+  ["pump_mat_code", "Pump material code"],
+  ["casing_mat", "Casing"],
+  ["casing_cover_mat", "Casing cover"],
+  ["impeller_mat", "Impeller"],
+  ["liner_mat", "Liner"],
+  ["pump_base_mat", "Base"],
+  ["pump_head_mat", "Pump head"],
+  ["pump_head_cover_mat", "Pump head cover"],
+  ["stage_casing_diffuser_mat", "Stage casing / diffuser"],
+] as const;
+
+const LABELS = Object.fromEntries(FIELDS) as Record<string, string>;
+const EMPTY = Object.fromEntries(FIELDS.map(([k]) => [k, ""])) as MaterialForm;
+const PARTS = FIELDS.slice(3);
+
 function MaterialLOVEdit() {
-  // Unit form setup
-  const localstorage = window.localStorage.getItem("user");
-  const userData = localstorage !== null ? JSON.parse(localstorage) : null;
-  const materialLOVForm = useForm<z.infer<typeof PumpMatLOVSchema>>({
+  const { id } = useSearch({ from: "/_auth/pump/material_lov_edit" });
+  const userEmail = React.useMemo(() => {
+    const raw = window.localStorage.getItem("user");
+    return raw ? JSON.parse(raw)?.user?.user_email : undefined;
+  }, []);
+
+  const form = useForm<MaterialForm>({
     resolver: zodResolver(PumpMatLOVSchema),
+    defaultValues: EMPTY,
   });
 
-  const { id } = useSearch({ from: "/_auth/pump/material_lov_edit" });
-  const { data: materialData } = useGetMaterialDetailLOV(id) as {
-    data: PumpMatLOVResponse;
-  };
+  const recordQuery = useGetMaterialDetailLOV(id);
+  const record = (id ? recordQuery.data : undefined) as
+    | (PumpMatLOVResponse & { updated_at?: string; updated_by?: string })
+    | undefined;
 
-  useEffect(() => {
-    if (id && materialData) {
-      materialLOVForm.setValue(
-        "mat_code_name",
-        materialData?.mat_code_name ?? "",
-      );
-      materialLOVForm.setValue(
-        "pump_type_mat",
-        materialData?.pump_type_mat ?? "",
-      );
-      materialLOVForm.setValue(
-        "pump_mat_code",
-        materialData?.pump_mat_code ?? "",
-      );
-      materialLOVForm.setValue("casing_mat", materialData?.casing_mat ?? "");
-      materialLOVForm.setValue(
-        "casing_cover_mat",
-        materialData?.casing_cover_mat ?? "",
-      );
-      materialLOVForm.setValue(
-        "impeller_mat",
-        materialData?.impeller_mat ?? "",
-      );
-      materialLOVForm.setValue("liner_mat", materialData?.liner_mat ?? "");
-      materialLOVForm.setValue(
-        "pump_base_mat",
-        materialData?.pump_base_mat ?? "",
-      );
-      materialLOVForm.setValue(
-        "pump_head_mat",
-        materialData?.pump_head_mat ?? "",
-      );
-      materialLOVForm.setValue(
-        "pump_head_cover_mat",
-        materialData?.pump_head_cover_mat ?? "",
-      );
-      materialLOVForm.setValue(
-        "stage_casing_diffuser_mat",
-        materialData?.stage_casing_diffuser_mat ?? "",
-      );
-    }
-  }, [id, materialData]);
+  React.useEffect(() => {
+    if (!id || !record) return;
+    form.reset(
+      Object.fromEntries(
+        FIELDS.map(([k]) => [k, (record as Record<string, unknown>)[k] ?? ""]),
+      ) as MaterialForm,
+    );
+  }, [id, record, form]);
 
-  //Get data for update when URL has id for update data
   const createMutation = useCreateMaterialLOV();
   const updateMutation = useUpdateMaterialLOV();
+  const c = form.control;
 
-  const handleMatSubmit = (values: z.infer<typeof PumpMatLOVSchema>) => {
-    const addData = {
-      mat_code_name: values.mat_code_name,
-      pump_type_mat: values.pump_type_mat,
-      pump_mat_code: values.pump_mat_code,
-      casing_mat: values.casing_mat,
-      casing_cover_mat: values.casing_cover_mat,
-      impeller_mat: values.impeller_mat,
-      liner_mat: values.liner_mat,
-      pump_base_mat: values.pump_base_mat,
-      pump_head_mat: values.pump_head_mat,
-      pump_head_cover_mat: values.pump_head_cover_mat,
-      stage_casing_diffuser_mat: values.stage_casing_diffuser_mat,
-      updated_at: new Date().toISOString(),
-      updated_by: userData?.user.user_email,
-    };
-    if (!id) {
-      createMutation.mutate({
-        ...addData,
-        created_at: new Date().toISOString(),
-        created_by: userData?.user.user_email,
-      });
-    } else {
-      updateMutation.mutate({
-        id,
-        data: addData,
-      });
-    }
+  const onSave = (values: MaterialForm) => {
+    const now = new Date().toISOString();
+    const data = { ...values, updated_at: now, updated_by: userEmail };
+    return id
+      ? updateMutation.mutateAsync({ id, data })
+      : createMutation.mutateAsync({ ...data, created_at: now, created_by: userEmail });
   };
 
   return (
-    <div className="flex-1 space-y-4 p-8 pt-6">
-      <div className="flex items-center justify-between space-y-2">
-        <h2 className="text-3xl font-bold tracking-tight">
-          {id ? "Updating Material" : "Adding Material"}
-        </h2>
-        <Link to="/pump/material_lov_list">Back</Link>
-      </div>
+    <EditPage
+      form={form}
+      isNew={!id}
+      title={id ? "Edit material" : "Add material"}
+      subtitle={record?.mat_code_name ? `Material Data · ${record.mat_code_name}` : undefined}
+      listPath="/pump/material_lov_list"
+      listLabel="Material Data"
+      loaders={[{ label: "Material data", query: recordQuery }]}
+      labels={LABELS}
+      saving={createMutation.isPending || updateMutation.isPending}
+      saveLabel={id ? "Save material" : "Add material"}
+      meta={lastUpdated(record?.updated_by, record?.updated_at)}
+      onSave={onSave}
+    >
+      <FormSection
+        first
+        number={1}
+        title="Material set"
+        control={c}
+        fields={["mat_code_name", "pump_type_mat", "pump_mat_code"]}
+        required={["mat_code_name"]}
+      >
+        <TextField control={c} name="mat_code_name" label="Material code name" required placeholder="e.g. CI-SS316" />
+        <TextField control={c} name="pump_type_mat" label="Pump material type" placeholder="e.g. Cast iron / SS316" />
+        <TextField control={c} name="pump_mat_code" label="Pump material code" placeholder="e.g. C1" />
+      </FormSection>
 
-      <Card className="w-full mt-5">
-        <CardContent>
-          <Form {...materialLOVForm}>
-            <form
-              onSubmit={materialLOVForm.handleSubmit(
-                handleMatSubmit,
-                (errors) => {
-                  console.log("Validation Errors:", [
-                    errors,
-                    materialLOVForm.getValues(),
-                  ]);
-                  toast.error("Validation Errors");
-                },
-              )}
-            >
-              <div className="text-foreground dark:text-foreground grow flex-1">
-                <FormBox field="Material Information">
-                  <div className="space-y-2">
-                    <FormField
-                      control={materialLOVForm.control}
-                      name="mat_code_name"
-                      render={({ field }) => (
-                        <FormItem>
-                          <div className="flex items-center">
-                            <FormLabel className="w-2/12">
-                              Material Code Name
-                            </FormLabel>
-                            <FormControl>
-                              <Input
-                                placeholder="Material Code Name"
-                                {...field}
-                                className="h-7"
-                              />
-                            </FormControl>
-                          </div>
-                        </FormItem>
-                      )}
-                    />
-                    <FormField
-                      control={materialLOVForm.control}
-                      name="pump_type_mat"
-                      render={({ field }) => (
-                        <FormItem>
-                          <div className="flex items-center">
-                            <FormLabel className="w-2/12 ">
-                              Pump Material Type
-                            </FormLabel>
-                            <FormControl>
-                              <Input
-                                placeholder="Pump Material Type"
-                                {...field}
-                                className="h-7"
-                              />
-                            </FormControl>
-                          </div>
-                        </FormItem>
-                      )}
-                    />
-                    <FormField
-                      control={materialLOVForm.control}
-                      name="pump_mat_code"
-                      render={({ field }) => (
-                        <FormItem>
-                          <div className="flex items-center">
-                            <FormLabel className="w-2/12 ">
-                              Pump Material Code
-                            </FormLabel>
-                            <FormControl>
-                              <Input
-                                placeholder="Pump Material Code"
-                                {...field}
-                                className="h-7"
-                              />
-                            </FormControl>
-                          </div>
-                        </FormItem>
-                      )}
-                    />
-                    <FormField
-                      control={materialLOVForm.control}
-                      name="casing_mat"
-                      render={({ field }) => (
-                        <FormItem>
-                          <div className="flex items-center">
-                            <FormLabel className="w-2/12 ">
-                              Casing Material
-                            </FormLabel>
-                            <FormControl>
-                              <Input
-                                placeholder="Casing Material"
-                                {...field}
-                                className="h-7"
-                              />
-                            </FormControl>
-                          </div>
-                        </FormItem>
-                      )}
-                    />
-                    <FormField
-                      control={materialLOVForm.control}
-                      name="casing_cover_mat"
-                      render={({ field }) => (
-                        <FormItem>
-                          <div className="flex items-center">
-                            <FormLabel className="w-2/12 ">
-                              Casing Cover Material
-                            </FormLabel>
-                            <FormControl>
-                              <Input
-                                placeholder="Casing Cover Material"
-                                {...field}
-                                className="h-7"
-                              />
-                            </FormControl>
-                          </div>
-                        </FormItem>
-                      )}
-                    />
-                    <FormField
-                      control={materialLOVForm.control}
-                      name="impeller_mat"
-                      render={({ field }) => (
-                        <FormItem>
-                          <div className="flex items-center">
-                            <FormLabel className="w-2/12 ">
-                              Impeller Material
-                            </FormLabel>
-                            <FormControl>
-                              <Input
-                                placeholder="Impeller Material"
-                                {...field}
-                                className="h-7"
-                              />
-                            </FormControl>
-                          </div>
-                        </FormItem>
-                      )}
-                    />
-                    <FormField
-                      control={materialLOVForm.control}
-                      name="liner_mat"
-                      render={({ field }) => (
-                        <FormItem>
-                          <div className="flex items-center">
-                            <FormLabel className="w-2/12 ">
-                              Liner Material
-                            </FormLabel>
-                            <FormControl>
-                              <Input
-                                placeholder="Liner Material"
-                                {...field}
-                                className="h-7"
-                              />
-                            </FormControl>
-                          </div>
-                        </FormItem>
-                      )}
-                    />
-                    <FormField
-                      control={materialLOVForm.control}
-                      name="pump_base_mat"
-                      render={({ field }) => (
-                        <FormItem>
-                          <div className="flex items-center">
-                            <FormLabel className="w-2/12 ">
-                              Base Material
-                            </FormLabel>
-                            <FormControl>
-                              <Input
-                                placeholder="Base Material"
-                                {...field}
-                                className="h-7"
-                              />
-                            </FormControl>
-                          </div>
-                        </FormItem>
-                      )}
-                    />
-                    <FormField
-                      control={materialLOVForm.control}
-                      name="pump_head_mat"
-                      render={({ field }) => (
-                        <FormItem>
-                          <div className="flex items-center">
-                            <FormLabel className="w-2/12 ">
-                              Pump Head Material
-                            </FormLabel>
-                            <FormControl>
-                              <Input
-                                placeholder="Pump Head Material"
-                                {...field}
-                                className="h-7"
-                              />
-                            </FormControl>
-                          </div>
-                        </FormItem>
-                      )}
-                    />
-                    <FormField
-                      control={materialLOVForm.control}
-                      name="pump_head_cover_mat"
-                      render={({ field }) => (
-                        <FormItem>
-                          <div className="flex items-center">
-                            <FormLabel className="w-2/12 ">
-                              Pump Head Cover Material
-                            </FormLabel>
-                            <FormControl>
-                              <Input
-                                placeholder="Pump Head Cover Material"
-                                {...field}
-                                className="h-7"
-                              />
-                            </FormControl>
-                          </div>
-                        </FormItem>
-                      )}
-                    />
-                    <FormField
-                      control={materialLOVForm.control}
-                      name="stage_casing_diffuser_mat"
-                      render={({ field }) => (
-                        <FormItem>
-                          <div className="flex items-center">
-                            <FormLabel className="w-2/12 ">
-                              Stage Casing Diffuser Material
-                            </FormLabel>
-                            <FormControl>
-                              <Input
-                                placeholder="Stage Casing Diffuser Material"
-                                {...field}
-                                className="h-7"
-                              />
-                            </FormControl>
-                          </div>
-                        </FormItem>
-                      )}
-                    />
-                  </div>
-                  <Button size="sm" className="sm:w-28 gap-1 " type="submit">
-                    <PlusCircle className="h-3.5 w-3.5" />
-                    <span className=" sm:whitespace-nowrap">
-                      {id ? "Update Material" : "Add Material"}
-                    </span>
-                  </Button>
-                </FormBox>
-              </div>
-            </form>
-          </Form>
-        </CardContent>
-      </Card>
-    </div>
+      <FormSection
+        number={2}
+        title="Part materials"
+        description="Material of each wetted part. Leave blank if the pump doesn’t have the part."
+        control={c}
+        fields={PARTS.map(([k]) => k)}
+      >
+        {PARTS.map(([name, label]) => (
+          <TextField key={name} control={c} name={name} label={label} optional />
+        ))}
+      </FormSection>
+    </EditPage>
   );
 }
 

@@ -5,6 +5,10 @@ export type ExtendedColumnDef<TData, TValue = unknown> = ColumnDef<
   TValue
 > & {
   label?: string;
+  /** Right-align numbers so digits line up. */
+  align?: "left" | "right";
+  /** Pin the column while the table scrolls sideways. */
+  sticky?: "left" | "right";
 };
 
 export interface LOVData {

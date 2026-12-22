@@ -50,13 +50,13 @@ export const useDeleteCompany = () => {
 };
 
 export const useCreateCompany = () => {
+  const queryClient = useQueryClient();
   return useMutation({
     mutationFn: createCompany,
     onSuccess: () => {
       toast.success("Company created successfully");
-      setTimeout(() => {
-        window.location.reload();
-      }, 2000);
+      queryClient.invalidateQueries({ queryKey: ["users", "company_list"] });
+      queryClient.invalidateQueries({ queryKey: ["company"] });
     },
     onError: (error) => {
       toast.error(`${error}`);
@@ -65,6 +65,7 @@ export const useCreateCompany = () => {
 };
 
 export const useUpdateCompany = () => {
+  const queryClient = useQueryClient();
   return useMutation({
     mutationFn: ({ code, data }: { code: string; data: any }) => {
       if (!code) {
@@ -74,9 +75,8 @@ export const useUpdateCompany = () => {
     },
     onSuccess: () => {
       toast.success("Company detail updated successfully");
-      setTimeout(() => {
-        window.location.reload();
-      }, 2000);
+      queryClient.invalidateQueries({ queryKey: ["users", "company_list"] });
+      queryClient.invalidateQueries({ queryKey: ["company"] });
     },
     onError: (error) => {
       toast.error("Error update company detail");
@@ -89,20 +89,16 @@ export const useGetPECContactDetail = (code: string) => {
   return useQuery({
     queryKey: ["pec_contact", code],
     queryFn: () => getPECContactDetail(code),
+    enabled: !!code,
   });
 };
 
 export const useGetPECCompanyDetail = (code ?: string) => {
-  const query = useQuery({
+  // Errors are shown by the page (and the API call already toasts once).
+  return useQuery({
     queryKey: code ? ["pec_company", code] : ["pec_company"],
     queryFn: () => getPECCompanyDetail(code),
-    enabled: !!code
+    enabled: !!code,
+    retry: false,
   });
-
-  if (query.error) {
-    toast.error(query.error.message, {
-      style: { backgroundColor: "white", color: "black" },
-    });
-  }
-  return query;
 };

@@ -1,4 +1,4 @@
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { getPECPersonByCode, createUser, getUserProfile } from "@/api/user/users";
 import toast from "react-hot-toast";
 
@@ -6,6 +6,8 @@ export const useGetPECPersonByCode = (code: string) => {
     return useQuery({
         queryKey: ["pec_person", code],
         queryFn: () => getPECPersonByCode(code),
+        enabled: !!code,
+        retry: false,
     });
 };
 
@@ -18,13 +20,12 @@ export const useGetUserProfile = (role: 'Customer' | 'Member') => {
 }
 
 export const useCreateUser = () => {
+    const queryClient = useQueryClient();
     return useMutation({
         mutationFn: createUser,
         onSuccess: () => {
             toast.success("User created successfully");
-            setTimeout(() => {
-                window.location.reload();
-            }, 2000);
+            queryClient.invalidateQueries({ queryKey: ["user_profile"] });
         },
         onError: (error) => {
             toast.error("Error creating user");

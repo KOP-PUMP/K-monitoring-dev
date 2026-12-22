@@ -43,7 +43,7 @@ const CompanyTable = () => {
       },
       label: "Customer Code",
       cell: ({ row }) => {
-        return <div className="pl-4">{row.getValue("customer_code")}</div>;
+        return <div>{row.getValue("customer_code")}</div>;
       },
     },
     {
@@ -61,7 +61,7 @@ const CompanyTable = () => {
         );
       },
       cell: ({ row }) => (
-        <div className="pl-4">{row.getValue("company_name_en")}</div>
+        <div>{row.getValue("company_name_en")}</div>
       ),
     },
     {
@@ -79,7 +79,7 @@ const CompanyTable = () => {
         );
       },
       cell: ({ row }) => (
-        <div className="pl-4">{row.getValue("address_en")}</div>
+        <div>{row.getValue("address_en")}</div>
       ),
     },
     {
@@ -96,7 +96,7 @@ const CompanyTable = () => {
           </Button>
         );
       },
-      cell: ({ row }) => <div className="pl-4">{row.getValue("province")}</div>,
+      cell: ({ row }) => <div>{row.getValue("province")}</div>,
     },
     {
       accessorKey: "sales_area",
@@ -113,7 +113,7 @@ const CompanyTable = () => {
         );
       },
       cell: ({ row }) => (
-        <div className="pl-4">{row.getValue("sales_area")}</div>
+        <div>{row.getValue("sales_area")}</div>
       ),
     },
     {
@@ -137,7 +137,7 @@ const CompanyTable = () => {
           month: "2-digit",
           year: "numeric",
         });
-        return <div className="pl-4">{dateFormatted}</div>;
+        return <div>{dateFormatted}</div>;
       },
     },
     {
@@ -155,7 +155,7 @@ const CompanyTable = () => {
       },
       label: "Created by",
       cell: ({ row }) => (
-        <div className="pl-4">{row.getValue("created_by")}</div>
+        <div>{row.getValue("created_by")}</div>
       ),
     },
     {
@@ -179,7 +179,7 @@ const CompanyTable = () => {
           month: "2-digit",
           year: "numeric",
         });
-        return <div className="pl-4">{dateFormatted}</div>;
+        return <div>{dateFormatted}</div>;
       },
     },
     {
@@ -197,7 +197,7 @@ const CompanyTable = () => {
       },
       label: "Updated by",
       cell: ({ row }) => (
-        <div className="pl-4">{row.getValue("updated_by")}</div>
+        <div>{row.getValue("updated_by")}</div>
       ),
     },
     {
@@ -241,7 +241,7 @@ const CompanyTable = () => {
           </Link>
         </div>
       </div>
-      <Card className="px-6 w-full max-w-full overflow-x-hidden">
+      <Card className="p-6 w-full max-w-full overflow-x-hidden">
         {companies ? (
           <DataTable data={companies} columns={columns} search={"customer_code"} />
         ) : (

@@ -41,7 +41,7 @@ const UnitTable = () => {
       },
       label: "Unit Group",
       cell: ({ row }) => {
-        return <div className="pl-4">{row.getValue("product_name")}</div>;
+        return <div>{row.getValue("product_name")}</div>;
       },
     },
     {
@@ -59,7 +59,7 @@ const UnitTable = () => {
         );
       },
       cell: ({ row }) => (
-        <div className="pl-4">{row.getValue("data_value")}</div>
+        <div>{row.getValue("data_value")}</div>
       ),
     },
     {
@@ -107,7 +107,7 @@ const UnitTable = () => {
           month: "2-digit",
           year: "numeric",
         });
-        return <div className="pl-4">{dateFormatted}</div>;
+        return <div>{dateFormatted}</div>;
       },
     },
     {
@@ -125,7 +125,7 @@ const UnitTable = () => {
       },
       label: "Created by",
       cell: ({ row }) => (
-        <div className="pl-4">{row.getValue("created_by")}</div>
+        <div>{row.getValue("created_by")}</div>
       ),
     },
     {
@@ -149,7 +149,7 @@ const UnitTable = () => {
           month: "2-digit",
           year: "numeric",
         });
-        return <div className="pl-4">{dateFormatted}</div>;
+        return <div>{dateFormatted}</div>;
       },
     },
     {
@@ -167,7 +167,7 @@ const UnitTable = () => {
       },
       label: "Updated by",
       cell: ({ row }) => (
-        <div className="pl-4">{row.getValue("updated_by")}</div>
+        <div>{row.getValue("updated_by")}</div>
       ),
     },
     {
@@ -210,7 +210,7 @@ const UnitTable = () => {
           </Link>
         </div>
       </div>
-      <Card className="px-6 w-full max-w-full overflow-x-hidden">
+      <Card className="p-6 w-full max-w-full overflow-x-hidden">
         {units ? (
           <DataTable data={units} columns={columns} search={"product_name"} />
         ) : (

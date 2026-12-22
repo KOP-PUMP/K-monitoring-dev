@@ -39,7 +39,7 @@ const PumpLOV = () => {
       },
       label: "Pump Name",
       cell: ({ row }) => {
-        return <div className="pl-4">{row.getValue("pump_code_name")}</div>;
+        return <div>{row.getValue("pump_code_name")}</div>;
       },
     },
     {
@@ -57,7 +57,7 @@ const PumpLOV = () => {
       },
       label: "Pump Type",
       cell: ({ row }) => {
-        return <div className="pl-4">{row.getValue("pump_type_name")}</div>;
+        return <div>{row.getValue("pump_type_name")}</div>;
       },
     },
     {
@@ -75,7 +75,7 @@ const PumpLOV = () => {
         );
       },
       cell: ({ row }) => (
-        <div className="pl-4">{row.getValue("pump_design")}</div>
+        <div>{row.getValue("pump_design")}</div>
       ),
     },
     {
@@ -93,7 +93,7 @@ const PumpLOV = () => {
         );
       },
       cell: ({ row }) => (
-        <div className="pl-4">{row.getValue("pump_standard")}</div>
+        <div>{row.getValue("pump_standard")}</div>
       ),
     },
     {
@@ -111,7 +111,7 @@ const PumpLOV = () => {
         );
       },
       cell: ({ row }) => (
-        <div className="pl-4">{row.getValue("pump_standard_no")}</div>
+        <div>{row.getValue("pump_standard_no")}</div>
       ),
     },
     {
@@ -129,7 +129,7 @@ const PumpLOV = () => {
         );
       },
       cell: ({ row }) => (
-        <div className="pl-4">{row.getValue("pump_impeller_type")}</div>
+        <div>{row.getValue("pump_impeller_type")}</div>
       ),
     },
     {
@@ -153,7 +153,7 @@ const PumpLOV = () => {
           month: "2-digit",
           year: "numeric",
         });
-        return <div className="pl-4">{dateFormatted}</div>;
+        return <div>{dateFormatted}</div>;
       },
     },
     {
@@ -171,7 +171,7 @@ const PumpLOV = () => {
       },
       label: "Created by",
       cell: ({ row }) => (
-        <div className="pl-4">{row.getValue("created_by")}</div>
+        <div>{row.getValue("created_by")}</div>
       ),
     },
     {
@@ -195,7 +195,7 @@ const PumpLOV = () => {
           month: "2-digit",
           year: "numeric",
         });
-        return <div className="pl-4">{dateFormatted}</div>;
+        return <div>{dateFormatted}</div>;
       },
     },
     {
@@ -213,7 +213,7 @@ const PumpLOV = () => {
       },
       label: "Updated by",
       cell: ({ row }) => (
-        <div className="pl-4">{row.getValue("updated_by")}</div>
+        <div>{row.getValue("updated_by")}</div>
       ),
     },
     {
@@ -257,7 +257,7 @@ const PumpLOV = () => {
           </Link>
         </div>
       </div>
-      <Card className="px-6 w-full max-w-full overflow-x-hidden">
+      <Card className="p-6 w-full max-w-full overflow-x-hidden">
         {pumpDetail ? (
           <DataTable
             data={pumpDetail}

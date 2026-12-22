@@ -22,22 +22,22 @@ const pumpColumns: ColumnDef<PumpDataType>[] = [
   {
     accessorKey: "pump_code_name",
     header: "Pump",
-    cell: ({ row }) => <div className="pl-4">{row.getValue("pump_code_name")}</div>,
+    cell: ({ row }) => <div>{row.getValue("pump_code_name")}</div>,
   },
   {
     accessorKey: "pump_type_name",
     header: "Pump Type",
-    cell: ({ row }) => <div className="pl-4">{row.getValue("pump_type_name")}</div>,
+    cell: ({ row }) => <div>{row.getValue("pump_type_name")}</div>,
   },
   {
     accessorKey: "location",
     header: "Location",
-    cell: ({ row }) => <div className="pl-4">{row.getValue("location")}</div>,
+    cell: ({ row }) => <div>{row.getValue("location")}</div>,
   },
   {
     accessorKey: "pump_status",
     header: "Pump Status",
-    cell: ({ row }) => <div className="pl-4">{row.getValue("pump_status")}</div>,
+    cell: ({ row }) => <div>{row.getValue("pump_status")}</div>,
   },
   {
     id: "action",

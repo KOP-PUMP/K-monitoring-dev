@@ -37,7 +37,7 @@ const CustomerTable = () => {
       },
       
       cell: ({ row }) => {
-        return <div className="pl-4">{row.getValue("user_name")}</div>;
+        return <div>{row.getValue("user_name")}</div>;
       },
     },
     {
@@ -55,7 +55,7 @@ const CustomerTable = () => {
         );
       },
       cell: ({ row }) => (
-        <div className="pl-4">{row.getValue("email")}</div>
+        <div>{row.getValue("email")}</div>
       ),
     },
     {
@@ -73,7 +73,7 @@ const CustomerTable = () => {
         );
       },
       cell: ({ row }) => (
-        <div className="pl-4">{row.getValue("mobile") || row.getValue("mobile") !== "" ? row.getValue("mobile") : "-" }</div>
+        <div>{row.getValue("mobile") || row.getValue("mobile") !== "" ? row.getValue("mobile") : "-" }</div>
       ),
     },
     {
@@ -91,7 +91,7 @@ const CustomerTable = () => {
         );
       },
       cell: ({ row }) => (
-        <div className="pl-4">{row.getValue("tel") || row.getValue("tel") !== "" ? row.getValue("tel") : "-" }</div>
+        <div>{row.getValue("tel") || row.getValue("tel") !== "" ? row.getValue("tel") : "-" }</div>
       ),
     },
     {
@@ -109,7 +109,7 @@ const CustomerTable = () => {
         );
       },
       cell: ({ row }) => (
-        <div className="pl-4">{row.getValue("sales_area")}</div>
+        <div>{row.getValue("sales_area")}</div>
       ),
     },
     {
@@ -133,7 +133,7 @@ const CustomerTable = () => {
           month: "2-digit",
           year: "numeric",
         });
-        return <div className="pl-4">{dateFormatted}</div>;
+        return <div>{dateFormatted}</div>;
       },
     },
     {
@@ -151,7 +151,7 @@ const CustomerTable = () => {
       },
       label: "Created by",
       cell: ({ row }) => (
-        <div className="pl-4">{row.getValue("created_by")}</div>
+        <div>{row.getValue("created_by")}</div>
       ),
     },
     {
@@ -175,7 +175,7 @@ const CustomerTable = () => {
           month: "2-digit",
           year: "numeric",
         });
-        return <div className="pl-4">{dateFormatted}</div>;
+        return <div>{dateFormatted}</div>;
       },
     },
     {
@@ -193,7 +193,7 @@ const CustomerTable = () => {
       },
       label: "Updated by",
       cell: ({ row }) => (
-        <div className="pl-4">{row.getValue("updated_by")}</div>
+        <div>{row.getValue("updated_by")}</div>
       ),
     },
     {
@@ -231,7 +231,7 @@ const CustomerTable = () => {
       <div className="flex items-center justify-between">
         <h2 className="text-3xl font-bold tracking-tight">Customer Data</h2>
       </div>
-      <Card className="px-6 w-full max-w-full overflow-x-hidden">
+      <Card className="p-6 w-full max-w-full overflow-x-hidden">
         {customers ? (
           <DataTable data={customers} columns={columns} search={"user_name"} />
         ) : (

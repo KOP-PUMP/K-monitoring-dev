@@ -539,7 +539,7 @@ function TotalReport() {
           </Button>
         );
       },
-      cell: ({ row }) => <div className="pl-4">{row.getValue("status")}</div>,
+      cell: ({ row }) => <div>{row.getValue("status")}</div>,
     },
     {
       accessorKey: "doc_customer",
@@ -556,7 +556,7 @@ function TotalReport() {
         );
       },
       cell: ({ row }) => (
-        <div className="pl-4">{row.getValue("doc_customer")}</div>
+        <div>{row.getValue("doc_customer")}</div>
       ),
     },
     {
@@ -573,7 +573,7 @@ function TotalReport() {
           </Button>
         );
       },
-      cell: ({ row }) => <div className="pl-4">{row.getValue("doc_no")}</div>,
+      cell: ({ row }) => <div>{row.getValue("doc_no")}</div>,
     },
     {
       accessorKey: "doc_number_engineer",
@@ -590,7 +590,7 @@ function TotalReport() {
         );
       },
       cell: ({ row }) => (
-        <div className="pl-4">{row.getValue("doc_number_engineer")}</div>
+        <div>{row.getValue("doc_number_engineer")}</div>
       ),
     },
     {
@@ -614,7 +614,7 @@ function TotalReport() {
           month: "2-digit",
           year: "numeric",
         });
-        return <div className="pl-4">{dateFormatted}</div>;
+        return <div>{dateFormatted}</div>;
       },
     },
     {
@@ -632,7 +632,7 @@ function TotalReport() {
       },
       label: "Created by",
       cell: ({ row }) => (
-        <div className="pl-4">{row.getValue("created_by")}</div>
+        <div>{row.getValue("created_by")}</div>
       ),
     },
     {
@@ -656,7 +656,7 @@ function TotalReport() {
           month: "2-digit",
           year: "numeric",
         });
-        return <div className="pl-4">{dateFormatted}</div>;
+        return <div>{dateFormatted}</div>;
       },
     },
     {
@@ -674,7 +674,7 @@ function TotalReport() {
       },
       label: "Updated by",
       cell: ({ row }) => (
-        <div className="pl-4">{row.getValue("updated_by")}</div>
+        <div>{row.getValue("updated_by")}</div>
       ),
     },
   ];

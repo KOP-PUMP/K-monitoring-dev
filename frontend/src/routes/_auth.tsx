@@ -92,7 +92,7 @@ function Dashboard() {
 
   return (
     <div className="flex min-h-screen w-full bg-background text-primary">
-      <div className="hidden w-[300px] border-r border-border bg-muted/40 md:block">
+      <div className="hidden w-[300px] border-r border-border bg-muted/40 lg:block">
         <div className="flex h-full max-h-screen flex-col gap-2">
           <div className="flex h-14 items-center border-b border-border px-4 lg:h-[60px] lg:px-6">
             <div className="h-full w-full flex justify-center items-center">
@@ -362,7 +362,7 @@ function Dashboard() {
               <Button
                 variant="outline"
                 size="icon"
-                className="shrink-0 md:hidden"
+                className="shrink-0 lg:hidden"
               >
                 <Menu className="h-5 w-5" />
                 <span className="sr-only">Toggle navigation menu</span>

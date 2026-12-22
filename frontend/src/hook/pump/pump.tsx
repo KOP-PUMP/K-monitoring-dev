@@ -102,12 +102,8 @@ export const useGetAllPumpLOVData = () => {
 export const useGetLOVById = (id: string | null) => {
   return useQuery<LOVData>({
     queryKey: ["pump", "lov", id],
-    queryFn: () => {
-      if (!id) {
-        return Promise.reject(new Error("id is required"));
-      }
-      return getLOVById(id);
-    },
+    queryFn: () => getLOVById(id as string),
+    enabled: !!id,
   });
 };
 
@@ -150,14 +146,15 @@ export const useDeleteLOVById = () => {
 };
 
 export const useCreateLOV = () => {
+  const queryClient = useQueryClient();
   return useMutation({
     mutationFn: createLOV,
 
     onSuccess: () => {
       toast.success("LOV created successfully");
-      setTimeout(() => {
-        window.location.reload();
-      }, 2000);
+      queryClient.invalidateQueries({ queryKey: ["pump", "unit_lov"] });
+      queryClient.invalidateQueries({ queryKey: ["pump", "lov_list"] });
+      queryClient.invalidateQueries({ queryKey: ["pump", "lov"] });
     },
     onError: () => {
       toast.error("Error creating LOV");
@@ -166,6 +163,7 @@ export const useCreateLOV = () => {
 };
 
 export const useUpdateLOV = () => {
+  const queryClient = useQueryClient();
   return useMutation({
     mutationFn: ({ id, data }: { id: string; data: any }) => {
       if (!id) {
@@ -175,9 +173,9 @@ export const useUpdateLOV = () => {
     },
     onSuccess: () => {
       toast.success("LOV updated successfully");
-      setTimeout(() => {
-        window.location.reload();
-      }, 2000);
+      queryClient.invalidateQueries({ queryKey: ["pump", "unit_lov"] });
+      queryClient.invalidateQueries({ queryKey: ["pump", "lov_list"] });
+      queryClient.invalidateQueries({ queryKey: ["pump", "lov"] });
     },
     onError: (error) => {
       toast.error("Error updating LOV");
@@ -196,14 +194,13 @@ export const useGetPumpDetailLOV = (id: string | null) => {
 };
 
 export const useCreatePumpDetailLOV = () => {
+  const queryClient = useQueryClient();
   return useMutation({
     mutationFn: createPumpDetailLOV,
 
     onSuccess: () => {
       toast.success("Pump detail LOV created successfully");
-      setTimeout(() => {
-        window.location.reload();
-      }, 2000);
+      queryClient.invalidateQueries({ queryKey: ["pump", "pump-detail-lov"] });
     },
     onError: (error) => {
       toast.error("Error updating LOV");
@@ -225,14 +222,13 @@ export const useDeletePumpDetailLOVById = () => {
 };
 
 export const useUpdatePumpDetailLOV = () => {
+  const queryClient = useQueryClient();
   return useMutation({
     mutationFn: ({ id, data }: { id: string; data: PumpDetailLOVResponse }) =>
       updatePumpDetailLOV({ id, data }),
     onSuccess: () => {
       toast.success("Pump detail LOV updated successfully");
-      setTimeout(() => {
-        window.location.reload();
-      }, 2000);
+      queryClient.invalidateQueries({ queryKey: ["pump", "pump-detail-lov"] });
     },
     onError: (error) => {
       toast.error("Error updating pump detail LOV");
@@ -251,13 +247,12 @@ export const useGetMotorDetailLOV = (id: string | null) => {
 };
 
 export const useCreateMotorLOV = () => {
+  const queryClient = useQueryClient();
   return useMutation({
     mutationFn: createMotorLOV,
     onSuccess: () => {
       toast.success("Motor LOV created successfully");
-      setTimeout(() => {
-        window.location.reload();
-      }, 2000);
+      queryClient.invalidateQueries({ queryKey: ["motor", "motor_lov"] });
     },
     onError: () => {
       toast.error("Error creating motor LOV");
@@ -278,14 +273,13 @@ export const useDeleteMotorLOVById = () => {
 };
 
 export const useUpdateMotorLOV = () => {
+  const queryClient = useQueryClient();
   return useMutation({
     mutationFn: ({ id, data }: { id: string; data: MotorDetailLOVResponse }) =>
       updateMotorLOV({ id, data }),
     onSuccess: () => {
       toast.success("Motor LOV updated successfully");
-      setTimeout(() => {
-        window.location.reload();
-      }, 2000);
+      queryClient.invalidateQueries({ queryKey: ["motor", "motor_lov"] });
     },
     onError: (error) => {
       toast.error("Error updating motor LOV");
@@ -304,13 +298,12 @@ export const useGetMaterialDetailLOV = (id: string | null) => {
 };
 
 export const useCreateMaterialLOV = () => {
+  const queryClient = useQueryClient();
   return useMutation({
     mutationFn: createMaterialLOV,
     onSuccess: () => {
       toast.success("Material LOV created successfully");
-      setTimeout(() => {
-        window.location.reload();
-      }, 2000);
+      queryClient.invalidateQueries({ queryKey: ["material", "material_lov"] });
     },
     onError: () => {
       toast.error("Error creating material LOV");
@@ -331,14 +324,13 @@ export const useDeleteMaterialLOVById = () => {
 };
 
 export const useUpdateMaterialLOV = () => {
+  const queryClient = useQueryClient();
   return useMutation({
     mutationFn: ({ id, data }: { id: string; data: PumpMatLOVResponse }) =>
       updateMaterialLOV({ id, data }),
     onSuccess: () => {
       toast.success("Material LOV updated successfully");
-      setTimeout(() => {
-        window.location.reload();
-      }, 2000);
+      queryClient.invalidateQueries({ queryKey: ["material", "material_lov"] });
     },
     onError: (error) => {
       toast.error("Error updating material LOV");
@@ -357,13 +349,12 @@ export const useGetShaftSealDetailLOV = (id: string | null) => {
 };
 
 export const useCreateShaftSealLOV = () => {
+  const queryClient = useQueryClient();
   return useMutation({
     mutationFn: createShaftSealLOV,
     onSuccess: () => {
       toast.success("Shaft/Seal LOV created successfully");
-      setTimeout(() => {
-        window.location.reload();
-      }, 2000);
+      queryClient.invalidateQueries({ queryKey: ["shaft_seal", "shaft_seal_lov"] });
     },
     onError: () => {
       toast.error("Error creating motor LOV");
@@ -386,6 +377,7 @@ export const useDeleteShaftSealLOVById = () => {
 };
 
 export const useUpdateShaftSealLOV = () => {
+  const queryClient = useQueryClient();
   return useMutation({
     mutationFn: ({
       id,
@@ -396,9 +388,7 @@ export const useUpdateShaftSealLOV = () => {
     }) => updateShaftSeaLOV({ id, data }),
     onSuccess: () => {
       toast.success("Shaft/Seal LOV updated successfully");
-      setTimeout(() => {
-        window.location.reload();
-      }, 2000);
+      queryClient.invalidateQueries({ queryKey: ["shaft_seal", "shaft_seal_lov"] });
     },
     onError: (error) => {
       toast.error("Error updating shaft/seal LOV");
@@ -417,14 +407,13 @@ export const useGetMediaLOVData = (id: string | null) => {
 };
 
 export const useCreateMediaLOV = () => {
+  const queryClient = useQueryClient();
   return useMutation({
     mutationFn: createMediaLOV,
 
     onSuccess: () => {
-      toast.success("media LOV created successfully");
-      setTimeout(() => {
-        window.location.reload();
-      }, 2000);
+      toast.success("Media created");
+      queryClient.invalidateQueries({ queryKey: ["pump", "media_list"] });
     },
     onError: (error) => {
       toast.error("Error creating media LOV");
@@ -446,14 +435,13 @@ export const useDeleteMediaLOVById = () => {
 };
 
 export const useUpdateMediaLOV = () => {
+  const queryClient = useQueryClient();
   return useMutation({
     mutationFn: ({ id, data }: { id: string; data: PumpMatLOVResponse }) =>
       updateMediaLOV({ id, data }),
     onSuccess: () => {
-      toast.success("Media LOV updated successfully");
-      setTimeout(() => {
-        window.location.reload();
-      }, 2000);
+      toast.success("Media saved");
+      queryClient.invalidateQueries({ queryKey: ["pump", "media_list"] });
     },
     onError: (error) => {
       toast.error("Error updating media LOV");

@@ -43,7 +43,7 @@ const MaterialTable = () => {
       },
       label: "Material Code Name",
       cell: ({ row }) => {
-        return <div className="pl-4">{row.getValue("mat_code_name")}</div>;
+        return <div>{row.getValue("mat_code_name")}</div>;
       },
     },
     {
@@ -61,7 +61,7 @@ const MaterialTable = () => {
       },
       label: "Pump Material Type",
       cell: ({ row }) => {
-        return <div className="pl-4">{row.getValue("pump_type_mat")}</div>;
+        return <div>{row.getValue("pump_type_mat")}</div>;
       },
     },
     {
@@ -79,7 +79,7 @@ const MaterialTable = () => {
       },
       label: "Pump Material Code",
       cell: ({ row }) => {
-        return <div className="pl-4">{row.getValue("pump_mat_code")}</div>;
+        return <div>{row.getValue("pump_mat_code")}</div>;
       },
     },
     {
@@ -97,7 +97,7 @@ const MaterialTable = () => {
       },
       label: "Casing Material",
       cell: ({ row }) => {
-        return <div className="pl-4">{row.getValue("casing_mat")}</div>;
+        return <div>{row.getValue("casing_mat")}</div>;
       },
     },
     {
@@ -115,7 +115,7 @@ const MaterialTable = () => {
       },
       label: "Casing Cover Material",
       cell: ({ row }) => {
-        return <div className="pl-4">{row.getValue("casing_cover_mat")}</div>;
+        return <div>{row.getValue("casing_cover_mat")}</div>;
       },
     },
     {
@@ -133,7 +133,7 @@ const MaterialTable = () => {
       },
       label: "Impeller Material",
       cell: ({ row }) => {
-        return <div className="pl-4">{row.getValue("impeller_mat")}</div>;
+        return <div>{row.getValue("impeller_mat")}</div>;
       },
     },
     {
@@ -151,7 +151,7 @@ const MaterialTable = () => {
       },
       label: "Liner Material",
       cell: ({ row }) => {
-        return <div className="pl-4">{row.getValue("liner_mat")}</div>;
+        return <div>{row.getValue("liner_mat")}</div>;
       },
     },
     {
@@ -169,7 +169,7 @@ const MaterialTable = () => {
       },
       label: "Base Material",
       cell: ({ row }) => {
-        return <div className="pl-4">{row.getValue("pump_base_mat")}</div>;
+        return <div>{row.getValue("pump_base_mat")}</div>;
       },
     },
     {
@@ -187,7 +187,7 @@ const MaterialTable = () => {
       },
       label: "Pump Head Material",
       cell: ({ row }) => {
-        return <div className="pl-4">{row.getValue("pump_head_mat")}</div>;
+        return <div>{row.getValue("pump_head_mat")}</div>;
       },
     },
     {
@@ -206,7 +206,7 @@ const MaterialTable = () => {
       label: "Pump Head Cover Material",
       cell: ({ row }) => {
         return (
-          <div className="pl-4">{row.getValue("pump_head_cover_mat")}</div>
+          <div>{row.getValue("pump_head_cover_mat")}</div>
         );
       },
     },
@@ -226,7 +226,7 @@ const MaterialTable = () => {
       label: "Stage Casing Diffuser Material",
       cell: ({ row }) => {
         return (
-          <div className="pl-4">
+          <div>
             {row.getValue("stage_casing_diffuser_mat")}
           </div>
         );
@@ -247,7 +247,7 @@ const MaterialTable = () => {
       },
       label: "Created by",
       cell: ({ row }) => (
-        <div className="pl-4">{row.getValue("created_by")}</div>
+        <div>{row.getValue("created_by")}</div>
       ),
     },
     {
@@ -271,7 +271,7 @@ const MaterialTable = () => {
           month: "2-digit",
           year: "numeric",
         });
-        return <div className="pl-4">{dateFormatted}</div>;
+        return <div>{dateFormatted}</div>;
       },
     },
     {
@@ -289,7 +289,7 @@ const MaterialTable = () => {
       },
       label: "Updated by",
       cell: ({ row }) => (
-        <div className="pl-4">{row.getValue("updated_by")}</div>
+        <div>{row.getValue("updated_by")}</div>
       ),
     },
     {
@@ -333,7 +333,7 @@ const MaterialTable = () => {
           </Link>
         </div>
       </div>
-      <Card className="px-6 w-full max-w-full overflow-x-hidden">
+      <Card className="p-6 w-full max-w-full overflow-x-hidden">
         {materialData ? (
           <DataTable
             data={materialData}
