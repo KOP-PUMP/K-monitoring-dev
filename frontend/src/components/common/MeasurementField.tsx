@@ -92,15 +92,15 @@ export function AutoAwareInput({
   const numeric = isNumeric(type);
   if (readOnly) {
     return (
-      <div className={controlBox({ readOnly: true, className: "h-auto min-h-10 xl:h-auto xl:min-h-9" })}>
+      <div className={controlBox({ readOnly: true, className: "h-auto min-h-10 items-stretch xl:h-auto xl:min-h-9" })}>
         <FormControl>
           <div
             role="textbox"
             aria-readonly="true"
             tabIndex={0}
             className={cn(
-              "flex-1 cursor-default select-text whitespace-pre-wrap break-words px-3 py-2 text-sm text-muted-foreground outline-none",
-              numeric && "text-right tabular-nums",
+              "flex flex-1 cursor-default select-text items-center whitespace-pre-wrap break-words px-3 py-2 text-sm text-muted-foreground outline-none",
+              numeric && "justify-end text-right tabular-nums",
               !field.value && "text-muted-foreground/55",
             )}
           >
@@ -108,7 +108,7 @@ export function AutoAwareInput({
           </div>
         </FormControl>
         {unit}
-        <Lock aria-label="Calculated" className="mr-2.5 h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+        <Lock aria-label="Calculated" className="mx-2.5 h-3.5 w-3.5 shrink-0 self-center text-muted-foreground" />
       </div>
     );
   }
@@ -155,7 +155,7 @@ function UnitPicker({
     <Select value={value || undefined} onValueChange={onChange} disabled={disabled}>
       <SelectTrigger
         aria-label={`${label} unit`}
-        className="h-full w-auto min-w-[72px] max-w-[45%] shrink-0 gap-1 self-stretch rounded-none border-0 border-l border-border/70 bg-muted/30 px-2.5 py-0 text-[13px] text-foreground shadow-none focus:ring-0 [&>svg:last-child]:hidden"
+        className="h-auto min-h-full w-auto min-w-[72px] max-w-[45%] shrink-0 gap-1 self-stretch rounded-none border-0 border-l border-border/70 bg-muted/30 px-2.5 py-0 text-[13px] text-foreground shadow-none focus:ring-0 [&>svg:last-child]:hidden"
       >
         <SelectValue placeholder="Unit" />
         <ChevronDown className="h-3.5 w-3.5 shrink-0 opacity-60" />
