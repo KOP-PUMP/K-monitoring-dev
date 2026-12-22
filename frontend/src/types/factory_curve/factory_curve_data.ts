@@ -57,6 +57,11 @@ export interface PumpDetailCalDataOut {
     media_density_unit ?: string 
     // Field reports: measured operating flow in m3/h — puts the chart's Operation point here.
     operation_flow ?: string
+    operation_flow_unit ?: string
+    /** m, measured on a field report */
+    operation_head ?: string
+    /** Operation marker only from the report values (never the design point) */
+    report_mode ?: boolean
 }
 
 export interface PumpDetailCalResponse {

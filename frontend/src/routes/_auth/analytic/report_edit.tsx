@@ -143,13 +143,26 @@ function ReportEdit() {
   const getCalPumpData = useGetCalPumpData();
   const [curveData, setCurveData] = useState<any>();
   const [curveError, setCurveError] = useState<string | null>(null);
-  // Measured operating flow (m3/h) — the chart's "Operation" point and %Eff are
-  // taken here (same value the Range 30-110 check quotes), not at the design flow.
+  // The chart's "Operation" point comes only from this report: measured flow
+  // (m3/h) and measured head (m, from the pressures). Until the operating
+  // condition is saved there is nothing to plot, so no graph is calculated.
+  // Set right after a save; otherwise read from the saved data_cal.
   const [measuredFlowM3h, setMeasuredFlowM3h] = useState<string | undefined>();
+  const [measuredHeadM, setMeasuredHeadM] = useState<string | undefined>();
+  const savedCal = reportCheckData?.data_cal;
+  const has = (v: unknown) => v !== undefined && v !== null && String(v).trim() !== "";
+  const opFlow = measuredFlowM3h ?? (has(savedCal?.flow_ope) ? String(savedCal.flow_ope) : undefined);
+  const opFlowUnit = measuredFlowM3h ? "m3/h" : savedCal?.flow_ope_unit || "m3/h";
+  const opHead =
+    measuredHeadM ??
+    (has(savedCal?.head_ope) && (!savedCal?.head_ope_unit || savedCal.head_ope_unit === "m")
+      ? String(savedCal.head_ope)
+      : undefined);
+  const hasOperatingPoint = !!(opFlow || opHead);
 
   useEffect(() => {
     const curvePumpData = reportCheckData?.pump_data;
-    if (!curvePumpData) {
+    if (!curvePumpData || !hasOperatingPoint) {
       setCurveData(undefined);
       setCurveError(null);
       return;
@@ -169,12 +182,10 @@ function ReportEdit() {
         media_name: curvePumpData.media_name,
         media_density: curvePumpData.media_density,
         media_density_unit: curvePumpData.media_density_unit,
-        operation_flow:
-          measuredFlowM3h ??
-          (reportCheckData?.data_cal?.flow_ope &&
-          reportCheckData?.data_cal?.flow_ope_unit === "m3/h"
-            ? String(reportCheckData.data_cal.flow_ope)
-            : undefined),
+        report_mode: true,
+        operation_flow: opFlow,
+        operation_flow_unit: opFlowUnit,
+        operation_head: opHead,
       },
       {
         onSuccess: (data: any) => {
@@ -188,7 +199,7 @@ function ReportEdit() {
       },
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [reportCheckData?.pump_data, measuredFlowM3h]);
+  }, [reportCheckData?.pump_data, opFlow, opFlowUnit, opHead, hasOperatingPoint]);
 
   const handleLOVDataFilter = (name: string, type: string) => {
     if (type === "pump_unit") {
@@ -268,6 +279,9 @@ function ReportEdit() {
         if (response.calc_flow_ope != null && response.calc_flow_ope !== "") {
           setMeasuredFlowM3h(String(response.calc_flow_ope));
         }
+        if (response.calc_head_ope != null && response.calc_head_ope !== "") {
+          setMeasuredHeadM(String(response.calc_head_ope));
+        }
         engineerReportCheckResultForm.reset({
           ...engineerReportCheckResultForm.getValues(),
           range_30_110_result: response.range_30_110_result,
@@ -342,6 +356,9 @@ function ReportEdit() {
       if (checkResult) {
         if (checkResult.calc_flow_ope != null && checkResult.calc_flow_ope !== "") {
           setMeasuredFlowM3h(String(checkResult.calc_flow_ope));
+        }
+        if (checkResult.calc_head_ope != null && checkResult.calc_head_ope !== "") {
+          setMeasuredHeadM(String(checkResult.calc_head_ope));
         }
         engineerReportCheckCalForm.reset({
           ...engineerReportCheckCalForm.getValues(),
@@ -1649,7 +1666,20 @@ function ReportEdit() {
                 {/* Report data */}
                 <div className="text-foreground dark:text-foreground grow flex-1">
                   <ReportSection number={5} title="Result" description="Calculated suggestions — edit them where your judgement differs.">
-                    {curveError ? (
+                    {!hasOperatingPoint ? (
+                      <div
+                        role="status"
+                        className="flex h-[340px] w-full flex-col items-center justify-center gap-1.5 rounded-lg border border-dashed border-border bg-muted/40 text-center"
+                      >
+                        <span className="text-sm font-semibold text-muted-foreground">
+                          Operating point required to calculate
+                        </span>
+                        <span className="max-w-sm text-xs text-muted-foreground/80">
+                          Fill in and save the Pump Operating Condition (section 1). The graph is drawn from this report’s
+                          measured flow and head.
+                        </span>
+                      </div>
+                    ) : curveError ? (
                       <div className="text-sm text-destructive">
                         {curveError}
                       </div>
@@ -1683,7 +1713,7 @@ function ReportEdit() {
                                 curveData.max_flow_point,
                                 curveData.operation_point,
                                 curveData.bep_point,
-                              ]
+                              ].filter(Boolean)
                             : []
                         }
                         scatter={false}

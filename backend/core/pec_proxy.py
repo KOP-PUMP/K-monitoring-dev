@@ -2,11 +2,16 @@
 
 The browser can't call https://www.pecsystem.net from k-monitor.com (PEC sends no CORS
 header for our domain), so the frontend calls these endpoints instead and the backend
-asks PEC. Only the PEC files below are allowed. The big model list and each factory
-curve are cached for 10 minutes so many users don't trip PEC's rate limit.
+asks PEC. Only the PEC files below are allowed.
+
+PEC refuses calls that come too close together from one IP (429 "Too many requests").
+So every successful answer is cached for 10 minutes, and a 429 is retried twice
+after a short wait before it reaches the user.
 """
+import json
 import logging
 import os
+import time
 
 import requests
 from django.core.cache import cache
@@ -22,6 +27,18 @@ GET_FILES = {"factory_model_api.php", "pec_person_api.php", "customer_api.php", 
 POST_FILES = {"factory_curve_api.php"}
 CACHE_SECONDS = 600
 TIMEOUT = 20
+RETRY_WAITS = (1.5, 3.0)  # seconds to wait before each retry after a 429
+
+
+def _with_retry(fetch):
+    resp = fetch()
+    for wait in RETRY_WAITS:
+        if resp.status_code != 429 and b"Too many requests" not in resp.content[:80]:
+            break
+        logger.info("PEC rate limit, retrying in %ss", wait)
+        time.sleep(wait)
+        resp = fetch()
+    return resp
 
 
 def _reply(resp):
@@ -34,7 +51,7 @@ def _cached(key, fetch):
     if hit is not None:
         content, status, ctype = hit
         return HttpResponse(content, status=status, content_type=ctype)
-    resp = fetch()
+    resp = _with_retry(fetch)
     # Only cache real JSON answers, never "Too many requests" or errors.
     if resp.status_code == 200 and resp.content[:1] in (b"[", b"{"):
         cache.set(key, (resp.content, 200, resp.headers.get("Content-Type", "application/json")), CACHE_SECONDS)
@@ -50,9 +67,8 @@ class PECProxyController:
         params = request.GET.dict()
         try:
             fetch = lambda: requests.get(f"{PEC_API_URL}/{name}", params=params, timeout=TIMEOUT)
-            if name == "factory_model_api.php" and not params:
-                return _cached("pec:factory_models", fetch)
-            return _reply(fetch())
+            key = "pec:" + name + "?" + "&".join(f"{k}={v}" for k, v in sorted(params.items()))
+            return _cached(key, fetch)
         except requests.RequestException as e:
             logger.warning("PEC %s failed: %s", name, e)
             raise HttpError(502, "Couldn't reach PEC")
@@ -64,7 +80,6 @@ class PECProxyController:
         data = request.POST.dict()
         if not data and request.body:
             try:
-                import json
                 data = json.loads(request.body)
             except ValueError:
                 data = {}
@@ -73,7 +88,7 @@ class PECProxyController:
             fac = str(data.get("fac_number") or "")
             if fac and set(data) == {"fac_number"}:
                 return _cached(f"pec:curve:{fac}", fetch)
-            return _reply(fetch())
+            return _reply(_with_retry(fetch))
         except requests.RequestException as e:
             logger.warning("PEC %s failed: %s", name, e)
             raise HttpError(502, "Couldn't reach PEC")

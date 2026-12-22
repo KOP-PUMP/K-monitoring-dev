@@ -97,3 +97,6 @@ class CalPumpPayload_schema(Schema):
     # Field-report charts: measured operating flow (m3/h). When given, the chart's
     # "Operation" marker/%Eff is taken at this flow instead of the design flow.
     operation_flow : Optional[str] = None
+    operation_flow_unit : Optional[str] = None
+    operation_head : Optional[str] = None  # m, measured on a field report
+    report_mode : Optional[bool] = None  # True = Operation marker only from the report values

@@ -57,15 +57,36 @@ class FactoryCurveController:
         rc = ReportCheckResult(payload_dict)
         pump_cal_result = rc.curve_cal(False)
 
-        # Field-report chart: put the "Operation" marker at the measured flow, using
-        # the same operation_point_at() as the Range 30-110 check and the PDF.
-        measured_flow = payload_dict.get("operation_flow")
-        if measured_flow not in (None, "") and not pump_cal_result.get("error"):
-            try:
-                pump_cal_result["design_operation_point"] = pump_cal_result.get("operation_point")
-                pump_cal_result["operation_point"] = rc.operation_point_at(float(measured_flow))
-            except Exception:
-                pass
+        # Field-report chart: the "Operation" marker comes from the REPORT (measured
+        # flow, or flow read off the curve at the measured head; marker at the measured
+        # head), never from the pump's design point. Same operation_point_at() as the
+        # Range 30-110 check and the PDF.
+        report_cal = {
+            "flow_ope": payload_dict.get("operation_flow"),
+            "flow_ope_unit": payload_dict.get("operation_flow_unit") or "m3/h",
+            "head_ope": payload_dict.get("operation_head"),
+            "head_ope_unit": "m",
+        }
+        from engineer.api import _measured_flow_m3h, _measured_head_m  # avoid import cycle at load
+        if payload_dict.get("report_mode") and not pump_cal_result.get("error"):
+            measured_head = _measured_head_m(report_cal)
+            measured_flow = _measured_flow_m3h(rc, pump_cal_result, report_cal)
+            pump_cal_result["design_operation_point"] = pump_cal_result.get("operation_point")
+            if measured_flow:
+                try:
+                    pump_cal_result["operation_point"] = rc.operation_point_at(float(measured_flow), measured_head)
+                except Exception:
+                    pump_cal_result["operation_point"] = None
+            else:
+                pump_cal_result["operation_point"] = None  # no report data → no marker
+        else:
+            measured_flow = payload_dict.get("operation_flow")
+            if measured_flow not in (None, "") and not pump_cal_result.get("error"):
+                try:
+                    pump_cal_result["design_operation_point"] = pump_cal_result.get("operation_point")
+                    pump_cal_result["operation_point"] = rc.operation_point_at(float(measured_flow))
+                except Exception:
+                    pass
 
         return JsonResponse({"data" : pump_cal_result}, status=200)
     #    This is old version

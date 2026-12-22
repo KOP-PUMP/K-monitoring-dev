@@ -606,10 +606,14 @@ class ReportCheckResult:
         idx = int(np.argmin([abs(p["flow"] - flow) for p in self.desire_imp_curve_data]))
         return float(self.desire_imp_curve_data[idx]["head"])
 
-    def operation_point_at(self, flow: float) -> Dict[str, Any]:
-        """The 'Operation' point (flow, curve head, %Eff) at `flow` — the single
-        source of %Eff for the chart marker, the PDF chart and the Range 30-110
-        check, so all of them always quote the same number."""
+    def operation_point_at(self, flow: float, head: Optional[float] = None) -> Dict[str, Any]:
+        """The 'Operation' point at `flow` — the single source of %Eff for the chart
+        marker, the PDF chart and the Range 30-110 check, so all of them always
+        quote the same number.
+
+        On a field report the marker sits at the MEASURED head (`head`, m) when it
+        is known, so it shows where the pump really runs (on or off its curve);
+        %Eff is still read at the curve head for that flow."""
         h = self.curve_head_at(flow)
         eff, oob = self.estimate_eff_bounded(flow, h)
         if eff is None:
@@ -618,8 +622,9 @@ class ReportCheckResult:
             label = f"Operation Less than {round(eff, 2)}%"
         else:
             label = f"Operation {round(eff, 2)}%"
-        return {"point_flow": round(flow, 4), "point_head": round(h, 4), "point_label": label,
-                "eff": round(eff, 2) if eff is not None else None}
+        point_head = float(head) if head not in (None, "") else h
+        return {"point_flow": round(flow, 4), "point_head": round(point_head, 4), "point_label": label,
+                "eff": round(eff, 2) if eff is not None else None, "curve_head": round(h, 4)}
 
     def pressure_unit_to_bar(self, pressure: float, unit: str) -> Optional[float]:
         try:

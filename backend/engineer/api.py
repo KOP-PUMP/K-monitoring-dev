@@ -49,6 +49,18 @@ def _measured_flow_m3h(rc, curve_result, data_cal_dict):
         pass
     return None
 
+def _measured_head_m(data_cal_dict):
+    """Measured operating head (m) of a field report, or None. head_ope is
+    calculated from the suction / discharge pressures and saved in metres."""
+    try:
+        head_raw = (data_cal_dict or {}).get("head_ope")
+        unit = (data_cal_dict or {}).get("head_ope_unit")
+        if head_raw in (None, "") or (unit and unit != "m"):
+            return None
+        return float(head_raw)
+    except (TypeError, ValueError):
+        return None
+
 @api_controller('/engineer', tags=['Report'])
 class ReportController:
     @http_post('/report', auth=JWTAuth())
@@ -108,7 +120,8 @@ class ReportController:
                     measured_flow = _measured_flow_m3h(rc, curve_result, data_cal_dict)
                     if measured_flow and not curve_result.get("error"):
                         curve_result["design_operation_point"] = curve_result.get("operation_point")
-                        curve_result["operation_point"] = rc.operation_point_at(measured_flow)
+                        curve_result["operation_point"] = rc.operation_point_at(
+                            measured_flow, _measured_head_m(data_cal_dict))
                 except Exception:
                     curve_result = None
 
