@@ -1,6 +1,7 @@
 import { createFileRoute, redirect, useNavigate, Outlet } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { Menu } from "lucide-react";
+import { useQueryClient } from "@tanstack/react-query";
 
 import AuthService from "@/lib/auth";
 import { Button } from "@/components/ui/button";
@@ -27,8 +28,10 @@ function Dashboard() {
   const navigate = useNavigate();
   const crumbs = useBreadcrumb();
 
+  const queryClient = useQueryClient();
   const handleLogout = () => {
     AuthService.logout();
+    queryClient.clear(); // don't show the previous user's data (name, lists) to the next one
     navigate({ to: "/login" });
   };
 

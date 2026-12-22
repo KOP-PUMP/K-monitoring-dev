@@ -35,6 +35,7 @@ import { useTheme } from "@/components/theme/ThemeProvider";
 import { PumpStatusBadge } from "@/components/table/PumpStatusBadge";
 import { getPumpDetail } from "@/api/pump/pump";
 import { canAccess, getCurrentUserRole } from "@/lib/permissions";
+import { useGetMyProfile } from "@/hook/users/users";
 import { cn } from "@/lib/utils";
 
 /* ------------------------------------------------------------------ menu definition (one place) */
@@ -364,8 +365,12 @@ function AccountCard({ rail, onLogout, onNavigate }: { rail: boolean; onLogout: 
       return "";
     }
   }, []);
-  const name = email ? email.split("@")[0] : "Account";
-  const initials = name.replace(/[^a-zA-Z0-9]/g, "").slice(0, 2).toUpperCase() || "?";
+  // Name (EN) from the user's own profile (same data as Settings → My profile); falls back to the email.
+  const me = useGetMyProfile().data as { user_name?: string | null; user_username?: string } | undefined;
+  const name = me?.user_name?.trim() || me?.user_username || (email ? email.split("@")[0] : "Account");
+  const words = name.split(/\s+/).filter(Boolean);
+  const initials =
+    (words.length > 1 ? words[0][0] + words[1][0] : name.replace(/[^\p{L}\p{N}]/gu, "").slice(0, 2)).toUpperCase() || "?";
   const dark = theme === "dark";
 
   return (
@@ -374,7 +379,7 @@ function AccountCard({ rail, onLogout, onNavigate }: { rail: boolean; onLogout: 
         <DropdownMenuTrigger asChild>
           <button
             type="button"
-            title={rail ? `${email} · ${role}` : undefined}
+            title={rail ? `${name} · ${role}${email ? ` · ${email}` : ""}` : undefined}
             className={cn(
               "flex items-center gap-2.5 rounded-lg text-left hover:bg-muted",
               rail ? "h-10 w-10 justify-center" : "w-full px-2 py-2",

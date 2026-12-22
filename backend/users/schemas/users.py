@@ -41,3 +41,23 @@ class UserOnlyOut(Schema):
     user_role : Optional[str] = None
     is_active : Optional[bool] = None
     is_staff : Optional[bool] = None
+
+class UserProfileUpdateSchema(Schema):
+    """PATCH /users/profile/{id}: only the fields sent are changed."""
+    user_name: Optional[str] = Field(max_length=50, default=None)
+    user_mobile: Optional[str] = Field(max_length=30, default=None)
+    user_tel: Optional[str] = Field(max_length=30, default=None)
+    new_password: Optional[str] = Field(max_length=128, default=None)
+
+
+class UserStatusSchema(Schema):
+    is_active: bool
+
+
+class MyProfileUpdateSchema(Schema):
+    """PATCH /users/me: the signed-in user's own name / phones, and optionally a new password."""
+    user_name: Optional[str] = Field(max_length=50, default=None)
+    user_mobile: Optional[str] = Field(max_length=30, default=None)
+    user_tel: Optional[str] = Field(max_length=30, default=None)
+    current_password: Optional[str] = Field(max_length=128, default=None)
+    new_password: Optional[str] = Field(max_length=128, default=None)

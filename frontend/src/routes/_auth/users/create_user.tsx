@@ -279,8 +279,9 @@ function CreateUser() {
         user_email: values.user_email,
         user_mobile: values.user_mobile || "",
         user_tel: values.user_tel || "",
-        user_name: values.user_name,
-        user_pec_code: values.user_company_code,
+        // PEC staff: the form's "user_name" box holds the PEC code; save the real name as the name.
+        user_name: isMember ? values.show_name_en || values.user_name : values.user_name,
+        user_pec_code: isMember ? values.user_name : values.user_company_code,
         user_company_code: values.user_company_code,
         created_at: now,
         created_by: myEmail,
