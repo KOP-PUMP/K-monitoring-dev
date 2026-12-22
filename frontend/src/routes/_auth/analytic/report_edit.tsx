@@ -1,6 +1,9 @@
 import { NumberField } from "@/components/form/fields";
 import { FormSection } from "@/components/form/FormSection";
 import { FormLoader } from "@/components/common/FormLoader";
+import { ReportCard, ReportSection, ReportSectionFooter, ReportSectionNav } from "@/components/report/ReportSections";
+import { fieldGridClass } from "@/components/form/utils";
+import { ArrowLeft } from "lucide-react";
 import { createFileRoute } from "@tanstack/react-router";
 import {
   Collapsible,
@@ -36,20 +39,16 @@ import {
   EngineerReportCheckResultSchema,
 } from "@/validators/engineer";
 import { useSearch } from "@tanstack/react-router";
-import { Button } from "@/components/ui/button";
-import { Card, CardContent } from "@/components/ui/card";
 import { Link } from "@tanstack/react-router";
 import { z } from "zod";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { FormBox } from "@/components/common/FormBox";
 import {
   MeasurementField,
   MeasurementGrid,
   AutoAwareInput,
 } from "@/components/common/MeasurementField";
 import { CheckField, StackedTextField } from "@/components/common/CheckField";
-import { PlusCircle } from "lucide-react";
 import { ComboboxItemProps } from "@/components/common/ComboBox";
 
 import toast from "react-hot-toast";
@@ -851,16 +850,36 @@ function ReportEdit() {
   };
 
   return (
-    <div className="flex-1 space-y-4 p-8 pt-6">
-      <div className="flex items-center justify-between space-y-2">
-        <h2 className="text-3xl font-bold tracking-tight">Report Create</h2>
-        <Link to="/analytic/report" search={{ id: id }}>
-          Back
+    <div className="flex-1 space-y-4 px-0 pb-10 pt-2 md:px-2 xl:px-6">
+      <div className="space-y-2">
+        <Link
+          to="/analytic/report"
+          search={{ id: reportCheckData?.pump_data?.pump_id ?? id }}
+          className="inline-flex items-center gap-1.5 text-[13px] text-muted-foreground/80 hover:text-foreground"
+        >
+          <ArrowLeft className="h-3.5 w-3.5" /> Back to reports
         </Link>
+        <div>
+          <h2 className="text-2xl font-bold tracking-tight xl:text-3xl">
+            Report{reportCheckData?.pump_data?.pump_code_name ? ` — ${reportCheckData.pump_data.pump_code_name}` : ""}
+          </h2>
+          {reportCheckData?.pump_data?.tag_no && (
+            <p className="mt-1 text-sm text-muted-foreground/80">Tag {reportCheckData.pump_data.tag_no}</p>
+          )}
+        </div>
       </div>
       <FormLoader items={[{ label: "Report data", query: reportCheckDataQuery }, { label: "Pump LOV list", query: pumpLOVResponseQuery }, { label: "Unit list", query: pumpUnitLOVResponseQuery }]} sections={3} rows={6}>
-      <Card className="w-full mt-5">
-        <CardContent>
+      <div className="space-y-5">
+      <ReportSectionNav
+        sections={[
+          { id: "sec-operating", label: "Operating condition" },
+          { id: "sec-vibration", label: "Vibration" },
+          { id: "sec-temperature", label: "Temperature" },
+          { id: "sec-visual", label: "Visual check" },
+          { id: "sec-result", label: "Result" },
+        ]}
+      />
+      <ReportCard id="sec-operating">
           <Form {...engineerReportCheckCalForm}>
             <form
               onSubmit={engineerReportCheckCalForm.handleSubmit(
@@ -877,9 +896,9 @@ function ReportEdit() {
               <div className="flex flex-col">
                 {/* Report data */}
                 <div className="text-foreground dark:text-foreground grow flex-1">
-                  <FormBox field="Pump Operating Condition">
-                    <div className="w-full flex flex-wrap gap-4">
-                      <div className="flex flex-1 flex-col gap-4">
+                  <ReportSection number={1} title="Pump Operating Condition" description="Readings taken with the pump running at its normal duty point.">
+                    <div className={fieldGridClass}>
+                      <div className="contents">
                         <MeasurementField
                           control={engineerReportCheckCalForm.control}
                           name="test_speed"
@@ -948,7 +967,7 @@ function ReportEdit() {
                           }
                         />
                       </div>
-                      <div className="flex flex-1 flex-col gap-4">
+                      <div className="contents">
                         <MeasurementField
                           control={engineerReportCheckCalForm.control}
                           name="current_i1_ope"
@@ -1016,8 +1035,8 @@ function ReportEdit() {
                         />
                       </div>
                     </div>
-                    <div className="w-full flex flex-wrap gap-4">
-                      <div className="flex flex-1 flex-col gap-4">
+                    <div className={fieldGridClass}>
+                      <div className="contents">
                         <MeasurementField
                           control={engineerReportCheckCalForm.control}
                           name="bearing_housing_temp"
@@ -1074,7 +1093,7 @@ function ReportEdit() {
                           }
                         />
                       </div>
-                      <div className="flex flex-1 flex-col gap-4">
+                      <div className="contents">
                         <MeasurementField
                           control={engineerReportCheckCalForm.control}
                           name="hyd_power_measure"
@@ -1153,11 +1172,11 @@ function ReportEdit() {
                       open={showAdvancedElectrical}
                       onOpenChange={setShowAdvancedElectrical}
                     >
-                      <CollapsibleTrigger className="w-full border-y-2 py-2 hover:bg-secondary/50 data-[state=open]:bg-secondary/50">
+                      <CollapsibleTrigger className="flex w-full items-center justify-between rounded-lg border border-dashed border-border/80 bg-muted/20 px-4 py-2.5 text-left text-sm font-medium hover:bg-muted/40 data-[state=open]:rounded-b-none data-[state=open]:border-b-0">
                         Advanced Electrical Readings (Voltage / Insulation /
                         Winding Current & Temp)
                       </CollapsibleTrigger>
-                      <CollapsibleContent className="border-b-2 py-8">
+                      <CollapsibleContent className="rounded-b-lg border border-t-0 border-dashed border-border/80 p-4">
                         <MeasurementGrid>
                           <MeasurementField
                             control={engineerReportCheckCalForm.control}
@@ -1324,21 +1343,14 @@ function ReportEdit() {
                         </MeasurementGrid>
                       </CollapsibleContent>
                     </Collapsible>
-                  </FormBox>
+                  </ReportSection>
                 </div>
-                <div className="w-full flex align-center justify-between">
-                  <Button size="sm" className="w-32 gap-2" type="submit">
-                    <PlusCircle className="h-3.5 w-3.5" />
-                    <span>Submit</span>
-                  </Button>
-                </div>
+                <ReportSectionFooter label="Save operating condition" />
               </div>
             </form>
           </Form>
-        </CardContent>
-      </Card>
-      <Card className="w-full mt-5">
-        <CardContent>
+      </ReportCard>
+      <ReportCard id="sec-vibration">
           <Form {...engineerReportCheckVibrationForm}>
             <form
               onSubmit={engineerReportCheckVibrationForm.handleSubmit(
@@ -1360,10 +1372,11 @@ function ReportEdit() {
                     savedVibeData={reportCheckData?.data_vibe}
                     onSensorConfigChange={setVibrationSensorConfigs}
                   />
-                  <div className="mt-4 overflow-hidden rounded-xl border border-border/70 bg-card text-foreground shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
+                  <div id="sec-temperature" className="scroll-mt-28 border-t border-border/40">
                     <FormSection
+                      number={3}
                       first
-                      title="Vibration – Temperature & Environment"
+                      title="Temperature & Environment"
                       description="Bearing housing temperatures taken during the vibration run."
                       control={engineerReportCheckVibrationForm.control}
                       fields={["temp_pump_de", "temp_pump_nde", "env_vibration", "temp_motor_de", "temp_motor_nde"]}
@@ -1411,19 +1424,12 @@ function ReportEdit() {
                     </FormSection>
                   </div>
                 </div>
-                <div className="mt-3 w-full flex align-center justify-between">
-                  <Button size="sm" className="w-32 gap-2" type="submit">
-                    <PlusCircle className="h-3.5 w-3.5" />
-                    <span>Submit</span>
-                  </Button>
-                </div>
+                <ReportSectionFooter label="Save vibration & temperature" />
               </div>
             </form>
           </Form>
-        </CardContent>
-      </Card>
-      <Card className="w-full mt-5">
-        <CardContent>
+      </ReportCard>
+      <ReportCard id="sec-visual">
           <Form {...engineerReportCheckVisualForm}>
             <form
               onSubmit={engineerReportCheckVisualForm.handleSubmit(
@@ -1440,9 +1446,9 @@ function ReportEdit() {
               <div className="flex flex-col">
                 {/* Report data */}
                 <div className="text-foreground dark:text-foreground grow flex-1">
-                  <FormBox field="Visual Check">
-                    <div className="w-full flex flex-wrap gap-4">
-                      <div className="flex flex-1 flex-col gap-4">
+                  <ReportSection number={4} title="Visual Check" description="Status and a remark for each item checked on site.">
+                    <div className={fieldGridClass}>
+                      <div className="contents">
                         <CheckField
                           control={engineerReportCheckVisualForm.control}
                           name="axial_hand_check"
@@ -1514,7 +1520,7 @@ function ReportEdit() {
                           }
                         />
                       </div>
-                      <div className="flex flex-1 flex-col gap-4">
+                      <div className="contents">
                         <CheckField
                           control={engineerReportCheckVisualForm.control}
                           name="suction_valve_run_check"
@@ -1618,21 +1624,14 @@ function ReportEdit() {
                       label="Remark"
                       type="text"
                     />
-                  </FormBox>
+                  </ReportSection>
                 </div>
-                <div className="w-full flex align-center justify-between">
-                  <Button size="sm" className="w-32 gap-2" type="submit">
-                    <PlusCircle className="h-3.5 w-3.5" />
-                    <span>Submit</span>
-                  </Button>
-                </div>
+                <ReportSectionFooter label="Save visual check" />
               </div>
             </form>
           </Form>
-        </CardContent>
-      </Card>
-      <Card className="w-full mt-5">
-        <CardContent>
+      </ReportCard>
+      <ReportCard id="sec-result">
           <Form {...engineerReportCheckResultForm}>
             <form
               onSubmit={engineerReportCheckResultForm.handleSubmit(
@@ -1649,7 +1648,7 @@ function ReportEdit() {
               <div className="flex flex-col">
                 {/* Report data */}
                 <div className="text-foreground dark:text-foreground grow flex-1">
-                  <FormBox field="Result">
+                  <ReportSection number={5} title="Result" description="Calculated suggestions — edit them where your judgement differs.">
                     {curveError ? (
                       <div className="text-sm text-destructive">
                         {curveError}
@@ -2444,19 +2443,14 @@ function ReportEdit() {
                         ]}
                       />
                     </MeasurementGrid>
-                  </FormBox>
+                  </ReportSection>
                 </div>
-                <div className="w-full flex align-center justify-between">
-                  <Button size="sm" className="w-32 gap-2" type="submit">
-                    <PlusCircle className="h-3.5 w-3.5" />
-                    <span>Submit</span>
-                  </Button>
-                </div>
+                <ReportSectionFooter label="Save result" />
               </div>
             </form>
           </Form>
-        </CardContent>
-      </Card>
+      </ReportCard>
+      </div>
       </FormLoader>
     </div>
   );

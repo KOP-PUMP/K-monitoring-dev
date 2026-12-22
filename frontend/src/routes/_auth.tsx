@@ -355,7 +355,7 @@ function Dashboard() {
           </div>
         </div>
       </div>
-      <div className="w-full max-w-full flex flex-col overflow-hidden">
+      <div className="w-full min-w-0 max-w-full flex flex-col overflow-x-clip">
         <header className="flex h-14 items-center gap-4 border-b border-border bg-muted/40 px-4 lg:h-[60px] lg:px-6">
           <Sheet>
             <SheetTrigger asChild>

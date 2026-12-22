@@ -1,5 +1,6 @@
 import { ReactNode } from "react";
 import { Control } from "react-hook-form";
+import { ChevronDown, Lock } from "lucide-react";
 import {
   FormControl,
   FormField,
@@ -7,10 +8,12 @@ import {
   FormLabel,
   FormMessage,
 } from "@/components/ui/form";
-import { Input } from "@/components/ui/input";
-import { Badge } from "@/components/ui/badge";
-import { Combobox, ComboboxItemProps } from "@/components/common/ComboBox";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { ComboboxItemProps } from "@/components/common/ComboBox";
+import { controlBox, fieldGridClass } from "@/components/form/utils";
 import { cn } from "@/lib/utils";
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
 
 interface MeasurementFieldProps {
   control: Control<any>;
@@ -21,84 +24,156 @@ interface MeasurementFieldProps {
   placeholder?: string;
   type?: string;
   // Marks a value that's pre-filled from the backend's calculated result
-  // (calc_*) rather than typed in by the engineer. Shown as an inline
-  // "Auto" badge inside the input, which is made read-only.
+  // (calc_*) rather than typed in by the engineer. Shown with an AUTO tag and
+  // made read-only.
   auto?: boolean;
-  // Keeps the "Auto" badge on an auto field but lets the engineer overwrite
+  // Keeps the AUTO tag on an auto field but lets the engineer overwrite
   // the pre-filled value instead of making it read-only.
   editable?: boolean;
-  // Marks a value the engineer may leave blank — shown the same way as
-  // "auto" (inline badge inside the input) but stays fully editable.
+  // Marks a value the engineer may leave blank.
   optional?: boolean;
   className?: string;
 }
 
-// Renders an inline status badge (e.g. "Auto" or "Optional") inside the
-// input itself rather than next to the label, used whenever a field isn't
-// plain required manual entry. readOnly is only set for computed values.
+const isNumeric = (type?: string) => type === "number" || type === "float";
+
+/** Label row shared by the report fields: name, required star, AUTO / optional tag. */
+export function ReportFieldLabel({
+  label,
+  required,
+  auto,
+  optional,
+  className,
+}: {
+  label: string;
+  required?: boolean;
+  auto?: boolean;
+  optional?: boolean;
+  className?: string;
+}) {
+  return (
+    <FormLabel className={cn("flex items-center gap-1 text-[13px] font-medium leading-[18px] text-foreground", className)}>
+      {label}
+      {required && (
+        <span className="text-destructive" aria-hidden="true">
+          *
+        </span>
+      )}
+      {optional && <span className="text-xs font-normal text-muted-foreground">(optional)</span>}
+      {auto && (
+        <span className="rounded-sm bg-primary/10 px-1.5 py-px text-[11px] font-semibold text-primary">AUTO</span>
+      )}
+    </FormLabel>
+  );
+}
+
+/**
+ * Input inside the shared field box. Read-only computed values are shown as
+ * wrapping text so long results are readable in full.
+ */
 export function AutoAwareInput({
   badge,
   readOnly = false,
   placeholder,
   type,
   field,
+  unit,
+  error,
 }: {
   badge?: string;
   readOnly?: boolean;
   placeholder: string;
   type: string;
   field: { value: any; onChange: (...args: any[]) => void; onBlur: () => void; name: string; ref: any };
+  /** Unit control rendered inside the same box, at the right. */
+  unit?: ReactNode;
+  error?: boolean;
 }) {
-  if (!badge) {
+  const numeric = isNumeric(type);
+  if (readOnly) {
     return (
-      <Input
-        placeholder={placeholder}
-        type={type}
-        {...field}
-        value={field.value ?? ""}
-      />
+      <div className={controlBox({ readOnly: true, className: "h-auto min-h-10 xl:h-auto xl:min-h-9" })}>
+        <FormControl>
+          <div
+            role="textbox"
+            aria-readonly="true"
+            tabIndex={0}
+            className={cn(
+              "flex-1 cursor-default select-text whitespace-pre-wrap break-words px-3 py-2 text-sm text-muted-foreground outline-none",
+              numeric && "text-right tabular-nums",
+              !field.value && "text-muted-foreground/55",
+            )}
+          >
+            {field.value || placeholder}
+          </div>
+        </FormControl>
+        {unit}
+        <Lock aria-label="Calculated" className="mr-2.5 h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+      </div>
     );
   }
-  const badgePadding = badge == "Auto" ? "pl-14" : "pl-[70px]";
-
   return (
-    <div className="relative w-full">
-      <Badge
-        variant="secondary"
-        className="absolute left-1.5 top-2 px-1.5 py-0 text-[10px] font-normal leading-4 pointer-events-none"
-      >
-        {badge}
-      </Badge>
-      {readOnly ? (
-        // A single-line <input readOnly> clips long computed values with no
-        // way to read the rest short of hovering for the title tooltip.
-        // Render the value as wrapping text instead, so the field grows
-        // tall enough to show it in full.
-        <div
-          className={cn(
-            "flex min-h-8 w-full items-center rounded-md bg-muted/50 px-3 py-1 text-sm shadow-sm whitespace-pre-wrap break-words cursor-default select-text",
-            badgePadding,
-          )}
-        >
-          {field.value || placeholder}
-        </div>
-      ) : (
-        <Input
-          placeholder={placeholder}
-          type={type}
+    <div className={controlBox({ error, readOnly: badge === "Auto" })}>
+      <FormControl>
+        <input
           {...field}
           value={field.value ?? ""}
-          className={badgePadding}
+          type="text"
+          inputMode={numeric ? "decimal" : undefined}
+          autoComplete="off"
+          placeholder={placeholder}
+          className={cn(
+            "h-full w-full min-w-0 flex-1 border-0 bg-transparent px-3 text-sm text-foreground outline-none placeholder:text-muted-foreground/55",
+            numeric && "text-right tabular-nums",
+          )}
         />
-      )}
+      </FormControl>
+      {unit}
     </div>
   );
 }
 
-// A single measurement row: label (+ required indicator, unless the value
-// is auto-filled), a number input, and an optional unit dropdown. Pulls the
-// repeated value+unit FormField pattern used throughout the Pump Operating
-// Condition group into one place so the layout stays consistent.
+/** Unit picker that sits inside the field box. */
+function UnitPicker({
+  value,
+  onChange,
+  items,
+  label,
+  disabled,
+}: {
+  value?: string;
+  onChange: (v: string) => void;
+  items: ComboboxItemProps[];
+  label: string;
+  disabled?: boolean;
+}) {
+  const options = items
+    .map((i) => ({ value: i.value ?? "", label: i.label ?? i.value ?? "" }))
+    .filter((o) => o.value);
+  const list = value && !options.some((o) => o.value === value) ? [{ value, label: value }, ...options] : options;
+  return (
+    <Select value={value || undefined} onValueChange={onChange} disabled={disabled}>
+      <SelectTrigger
+        aria-label={`${label} unit`}
+        className="h-full w-auto min-w-[72px] max-w-[45%] shrink-0 gap-1 self-stretch rounded-none border-0 border-l border-border/70 bg-muted/30 px-2.5 py-0 text-[13px] text-foreground shadow-none focus:ring-0 [&>svg:last-child]:hidden"
+      >
+        <SelectValue placeholder="Unit" />
+        <ChevronDown className="h-3.5 w-3.5 shrink-0 opacity-60" />
+      </SelectTrigger>
+      <SelectContent>
+        {list.length === 0 && <div className="px-2 py-1.5 text-sm text-muted-foreground">No units</div>}
+        {list.map((o) => (
+          <SelectItem key={o.value} value={o.value}>
+            {o.label}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  );
+}
+
+// A single measurement: label on top (with required star, AUTO or optional
+// tag) and the value with its unit inside one box.
 export function MeasurementField({
   control,
   name,
@@ -113,88 +188,52 @@ export function MeasurementField({
   className,
 }: MeasurementFieldProps) {
   const badge = auto ? "Auto" : optional ? "Optional" : undefined;
+  const readOnly = auto && !editable;
 
-  const labelNode = (
-    <FormLabel className="w-32 lg:w-44 flex items-center gap-1.5 shrink-0">
-      <span>{label}</span>
-      {!auto && !optional && (
-        <span className="text-destructive" aria-hidden="true">
-          *
-        </span>
+  const render = (unitNode?: ReactNode) => (
+    <FormField
+      control={control}
+      name={name}
+      render={({ field, fieldState }) => (
+        <FormItem className={cn("min-w-0 space-y-1.5", className)}>
+          <ReportFieldLabel label={label} required={!auto && !optional} auto={auto} optional={optional} />
+          <AutoAwareInput
+            badge={badge}
+            readOnly={readOnly}
+            placeholder={placeholder ?? (isNumeric(type) ? "" : label)}
+            type={type}
+            field={field}
+            unit={unitNode}
+            error={!!fieldState.error}
+          />
+          <FormMessage className="text-xs font-normal" />
+        </FormItem>
       )}
-    </FormLabel>
+    />
   );
 
-  if (!unitName) {
-    return (
-      <FormField
-        control={control}
-        name={name}
-        render={({ field }) => (
-          <FormItem className={className}>
-            <div className="w-full flex sm:flex-row flex-col gap-1 sm:gap-2 sm:items-center">
-              {labelNode}
-              <FormControl className="w-full">
-                <AutoAwareInput
-                  badge={badge}
-                  readOnly={auto && !editable}
-                  placeholder={placeholder ?? label}
-                  type={type}
-                  field={field}
-                />
-              </FormControl>
-            </div>
-            <FormMessage />
-          </FormItem>
-        )}
-      />
-    );
-  }
+  if (!unitName) return render();
 
   return (
     <FormField
       control={control}
       name={unitName}
-      render={({ field: unitField }) => (
-        <FormItem className={className}>
-          <div className="w-full flex items-center">
-            {labelNode}
-            <div className="w-full flex gap-2">
-              <FormField
-                control={control}
-                name={name}
-                render={({ field }) => (
-                  <FormControl className="w-full">
-                    <AutoAwareInput
-                      badge={badge}
-                      readOnly={auto && !editable}
-                      placeholder={placeholder ?? label}
-                      type={type}
-                      field={field}
-                    />
-                  </FormControl>
-                )}
-              />
-              <FormControl className="md:max-w-[500px]">
-                <Combobox
-                  className="min-w-[86px]"
-                  items={unitItems ?? []}
-                  label={unitField.value ?? "Select"}
-                  onChange={(value) => unitField.onChange(value)}
-                />
-              </FormControl>
-            </div>
-          </div>
-          <FormMessage />
-        </FormItem>
-      )}
+      render={({ field: unitField }) =>
+        render(
+          <UnitPicker
+            value={unitField.value}
+            onChange={unitField.onChange}
+            items={unitItems ?? []}
+            label={label}
+            disabled={readOnly}
+          />,
+        )
+      }
     />
   );
 }
 
-// Two-per-row on large screens, stacked on everything smaller — used to
-// group related measurement fields onto the same line without breaking on
-// mobile/tablet widths.
+// Responsive grid for report fields: 1 → 2 → 3 columns.
 export function MeasurementGrid({
   children,
   className,
@@ -202,9 +241,5 @@ export function MeasurementGrid({
   children: ReactNode;
   className?: string;
 }) {
-  return (
-    <div className={cn("grid grid-cols-1 lg:grid-cols-2 gap-x-6 gap-y-3", className)}>
-      {children}
-    </div>
-  );
+  return <div className={cn(fieldGridClass, className)}>{children}</div>;
 }
