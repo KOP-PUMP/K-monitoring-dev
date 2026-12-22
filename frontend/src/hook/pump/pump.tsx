@@ -44,16 +44,14 @@ import {
 import toast from "react-hot-toast";
 
 export const useCreatePumpDetail = () => {
+  const queryClient = useQueryClient();
   return useMutation({
     mutationFn: createPumpDetail,
     onSuccess: () => {
       toast.success("Pump Detail created successfully");
-      setTimeout(() => {
-        for (let n = 1; n <= 5; n++) {
-          window.localStorage.removeItem(`formData${n}`);
-        }
-        window.location.reload();
-      }, 2000);
+      // Drafts from the old step-by-step form.
+      for (let n = 1; n <= 5; n++) window.localStorage.removeItem(`formData${n}`);
+      queryClient.invalidateQueries({ queryKey: ["pump"] });
     },
     onError: () => {
       toast.error("Error creating pump detail");

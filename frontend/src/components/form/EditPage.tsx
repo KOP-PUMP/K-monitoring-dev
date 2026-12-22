@@ -17,6 +17,8 @@ import { cn } from "@/lib/utils";
  * `onSave` does the API call and should throw if it fails. On success the form
  * is marked clean; a new record then goes back to `listPath`.
  */
+export type SaveDestination = { to: string; search?: Record<string, string> };
+
 export function EditPage<T extends FieldValues>({
   form,
   isNew,
@@ -33,6 +35,10 @@ export function EditPage<T extends FieldValues>({
   children,
   readOnly = false,
   headerActions,
+  listSearch,
+  afterSaveTo,
+  nav,
+  plain = false,
 }: {
   form: UseFormReturn<T>;
   isNew: boolean;
@@ -53,19 +59,29 @@ export function EditPage<T extends FieldValues>({
   readOnly?: boolean;
   /** Buttons shown at the right of the title. */
   headerActions?: React.ReactNode;
+  /** Search params for the back link / Cancel, e.g. { id }. */
+  listSearch?: Record<string, string>;
+  /** Where to go after a successful save (default: back to the list for a new record, stay otherwise). */
+  afterSaveTo?: (result: unknown) => SaveDestination | undefined;
+  /** Shown above the form, e.g. a sticky section bar. */
+  nav?: React.ReactNode;
+  /** Children bring their own cards (one per section) instead of sharing one card. */
+  plain?: boolean;
 }) {
   const navigate = useNavigate();
-  const [leaving, setLeaving] = React.useState(false);
+  const [leaving, setLeaving] = React.useState<SaveDestination | null>(null);
+  const backTo: SaveDestination = { to: listPath, search: listSearch };
 
   React.useEffect(() => {
-    if (leaving) navigate({ to: listPath as any });
-  }, [leaving, navigate, listPath]);
+    if (leaving) navigate({ to: leaving.to as any, search: leaving.search as any });
+  }, [leaving, navigate]);
 
   const submit = async (values: T) => {
     try {
-      await onSave(values);
+      const result = await onSave(values);
       form.reset(values); // the saved values are the new clean state
-      if (isNew) setLeaving(true);
+      const dest = afterSaveTo ? afterSaveTo(result) : isNew ? backTo : undefined;
+      if (dest) setLeaving(dest);
     } catch {
       // The mutation hook shows the error toast; keep what the user typed.
     }
@@ -76,6 +92,7 @@ export function EditPage<T extends FieldValues>({
       <div className="space-y-2">
         <Link
           to={listPath as any}
+          search={listSearch as any}
           className="inline-flex items-center gap-1.5 text-[13px] text-muted-foreground/80 hover:text-foreground"
         >
           <ArrowLeft className="h-3.5 w-3.5" /> Back to {listLabel}
@@ -92,6 +109,13 @@ export function EditPage<T extends FieldValues>({
       <FormLoader items={loaders} sections={1} rows={4}>
         <Form {...form}>
           <form onSubmit={form.handleSubmit(submit)} noValidate>
+            {nav}
+            {plain ? (
+              <div className="space-y-4">
+                <ErrorSummary form={form} labels={labels} />
+                {children}
+              </div>
+            ) : (
             <div className="overflow-hidden rounded-xl border border-border/70 bg-card text-foreground shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
               {(!readOnly || meta) && (
                 <div className="flex flex-wrap items-center justify-between gap-2 px-5 pt-4 text-[13px] text-muted-foreground/80 md:px-6">
@@ -108,6 +132,7 @@ export function EditPage<T extends FieldValues>({
               <ErrorSummary form={form} labels={labels} className="mx-5 mt-4 md:mx-6" />
               {children}
             </div>
+            )}
 
             {!readOnly && (
             <SaveBar
@@ -115,7 +140,7 @@ export function EditPage<T extends FieldValues>({
               saving={saving}
               saveLabel={saveLabel}
               allowCleanSave={isNew}
-              onCancel={() => navigate({ to: listPath as any })}
+              onCancel={() => navigate({ to: listPath as any, search: listSearch as any })}
             />
             )}
           </form>

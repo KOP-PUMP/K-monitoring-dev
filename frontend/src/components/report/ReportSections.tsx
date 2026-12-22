@@ -62,32 +62,44 @@ export function ReportSectionFooter({ label, note }: { label: string; note?: str
 
 /**
  * Sticky row of section links. Highlights the section currently in view.
- * Works on desktop and tablet; scrolls sideways when it doesn't fit.
+ * Works on desktop and tablet; wraps onto a second line when it doesn't fit.
  */
 export function ReportSectionNav({ sections }: { sections: { id: string; label: string }[] }) {
   const [active, setActive] = React.useState(sections[0]?.id);
 
+  // Active = the last section whose top has scrolled past the sticky bar.
+  // (Works for long sections too, and for any scrolling container.)
   React.useEffect(() => {
-    const els = sections
-      .map((s) => document.getElementById(s.id))
-      .filter((el): el is HTMLElement => !!el);
-    if (!els.length) return;
-    const io = new IntersectionObserver(
-      (entries) => {
-        const visible = entries
-          .filter((e) => e.isIntersecting)
-          .sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top);
-        if (visible[0]) setActive(visible[0].target.id);
-      },
-      { rootMargin: "-120px 0px -55% 0px" },
-    );
-    els.forEach((el) => io.observe(el));
-    return () => io.disconnect();
+    let frame = 0;
+    const update = () => {
+      frame = 0;
+      let current = sections[0]?.id;
+      for (const s of sections) {
+        const el = document.getElementById(s.id);
+        if (el && el.getBoundingClientRect().top <= 160) current = s.id;
+      }
+      // At the very bottom the last sections can't reach the top: pick the last one.
+      const se = document.scrollingElement;
+      if (se && se.scrollTop > 0 && se.scrollTop + se.clientHeight >= se.scrollHeight - 4)
+        current = sections[sections.length - 1]?.id;
+      setActive(current);
+    };
+    const onScroll = () => {
+      if (!frame) frame = requestAnimationFrame(update);
+    };
+    update();
+    document.addEventListener("scroll", onScroll, { capture: true, passive: true });
+    window.addEventListener("resize", onScroll);
+    return () => {
+      if (frame) cancelAnimationFrame(frame);
+      document.removeEventListener("scroll", onScroll, { capture: true });
+      window.removeEventListener("resize", onScroll);
+    };
   }, [sections]);
 
   return (
     <nav
-      aria-label="Report sections"
+      aria-label="Page sections"
       className="sticky top-0 z-20 -mx-1 flex flex-wrap gap-2 bg-background/95 px-1 py-3 backdrop-blur supports-[backdrop-filter]:bg-white/80"
     >
       {sections.map((s, i) => {

@@ -101,7 +101,7 @@ export function TextField<T extends FieldValues>({
   readOnly,
   type = "text",
   autoComplete,
-}: BaseProps<T> & { readOnly?: boolean; type?: "text" | "email" | "password" | "tel"; autoComplete?: string }) {
+}: BaseProps<T> & { readOnly?: boolean; type?: "text" | "email" | "password" | "tel" | "date"; autoComplete?: string }) {
   return (
     <FormField
       control={control}
@@ -272,6 +272,8 @@ type SelectFieldProps<T extends FieldValues> = BaseProps<T> & {
   options: FieldOption[];
   /** Shown in the list when there are no options (e.g. the list failed to load). */
   emptyText?: string;
+  /** Called after the user picks a value (not on reset). */
+  onPick?: (value: string) => void;
 };
 
 export function SelectField<T extends FieldValues>({
@@ -286,6 +288,7 @@ export function SelectField<T extends FieldValues>({
   className,
   options,
   emptyText = "No options",
+  onPick,
 }: SelectFieldProps<T>) {
   return (
     <FormField
@@ -300,7 +303,14 @@ export function SelectField<T extends FieldValues>({
         return (
           <FormItem className={cn("min-w-0 space-y-1.5", className)}>
             <FieldLabel label={label} required={required} optional={optional} />
-            <Select value={value || undefined} onValueChange={field.onChange} disabled={disabled}>
+            <Select
+              value={value || undefined}
+              onValueChange={(v) => {
+                field.onChange(v);
+                onPick?.(v);
+              }}
+              disabled={disabled}
+            >
               <FormControl>
                 <SelectTrigger
                   ref={field.ref}

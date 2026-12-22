@@ -1,26 +1,12 @@
-import { FormLoader } from "@/components/common/FormLoader";
+import * as React from "react";
 import { z } from "zod";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { useNavigate } from "@tanstack/react-router";
+import { FieldPath, useForm, useWatch, UseFormReturn } from "react-hook-form";
+import { Link } from "@tanstack/react-router";
+import { AlertTriangle, BookOpen, Calculator, Eye, ImageUp, Loader2, Lock, Search, X } from "lucide-react";
 
-import { Check } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Card, CardContent } from "@/components/ui/card";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { PlusCircle, Search } from "lucide-react";
-import {
-  Form,
-  FormControl,
-  FormField,
-  FormItem,
-  FormLabel,
-  FormMessage,
-} from "@/components/ui/form";
-
-import { FormBox } from "@/components/common/FormBox";
-import { Label } from "@/components/ui/label";
-import { Combobox, ComboboxItemProps } from "@/components/common/ComboBox";
 import {
   Sheet,
   SheetClose,
@@ -31,6 +17,13 @@ import {
   SheetTitle,
   SheetTrigger,
 } from "@/components/ui/sheet";
+import { FormField, FormItem, FormMessage } from "@/components/ui/form";
+import { EditPage } from "@/components/form/EditPage";
+import { FormSection } from "@/components/form/FormSection";
+import { NumberField, SelectField, TextField } from "@/components/form/fields";
+import { FieldOption, fieldGridClass, lastUpdated } from "@/components/form/utils";
+import { ReportSectionNav } from "@/components/report/ReportSections";
+import { HeadFlowGraph } from "@/components/chart/HeadFlowGraph";
 import {
   PumpDetailFormSchema,
   MotorAndCouplingDetailFormSchema,
@@ -38,9 +31,7 @@ import {
   MechanicalSealDetailFormSchema,
   FlangeAndBearingDetailFormSchema,
 } from "@/validators/pump";
-import { useEffect, useState } from "react";
-import { useForm, UseFormReturn } from "react-hook-form";
-import { useGetCompanyDetailByCode } from "@/hook/users/company";
+import { useGetAllCompaniesDetail } from "@/hook/users/company";
 import {
   useGetAllUnitLOVData,
   useGetAllPumpLOVData,
@@ -54,6466 +45,1198 @@ import {
   useUpdatePumpDetail,
   useUploadPumpImage,
 } from "@/hook/pump/pump";
+import { useGetCalPumpData } from "@/hook/factory_curve/factory_curve";
 import {
+  MediaLOVResponse,
+  MotorDetailLOVResponse,
   PumpDetailLOVResponse,
   PumpMatLOVResponse,
   PumpShaftSealLOVResponse,
-  MotorDetailLOVResponse,
-  MediaLOVResponse,
 } from "@/types/pump/pumps";
 import { CompaniesResponse } from "@/types/users/company";
-import { useGetCalPumpData } from "@/hook/factory_curve/factory_curve";
-import { HeadFlowGraph } from "@/components/chart/HeadFlowGraph";
+import { cn } from "@/lib/utils";
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+
+/* ------------------------------------------------------------------ schema */
+
+const BaseSchema = PumpDetailFormSchema.merge(MaterialDetailFormSchema)
+  .merge(MotorAndCouplingDetailFormSchema)
+  .merge(MechanicalSealDetailFormSchema)
+  .merge(FlangeAndBearingDetailFormSchema);
+
+const KEYS = Object.keys(BaseSchema.shape) as (keyof z.infer<typeof BaseSchema>)[];
+
+/** Must be filled before saving. */
+const REQUIRED: Record<string, string> = {
+  company_code: "Pick a customer",
+  pump_code_name: "Pick a pump model",
+  tag_no: "Required",
+  media_name: "Required",
+  media_density: "Required",
+  pump_speed: "Required",
+  design_flow: "Required",
+  design_head: "Required",
+};
+
+/** Numbers: may be blank, but if filled must be a number. */
+const NUMBERS = [
+  "operating_temperature", "media_density", "media_viscosity", "vapor_pressure", "media_concentration_percentage",
+  "solid_diameter", "solid_percentage", "design_impeller_dia", "max_temp", "pump_speed", "design_flow", "design_head",
+  "motor_speed", "motor_rated", "motor_factor", "motor_efficiency", "motor_rated_current", "voltage",
+  "mech_size", "mech_main_pre", "mech_main_temp", "suction_pipe_id", "suction_pipe_length", "suction_head",
+  "suction_elbow", "suction_tee", "suction_reducer", "suction_valve", "suction_y_strainer",
+  "discharge_pipe_id", "discharge_pipe_length_h", "discharge_pipe_length_v",
+  "discharge_head", "discharge_elbow", "discharge_tee", "discharge_reducer", "discharge_valve", "discharge_y_strainer",
+];
+
+const PumpFormSchema = BaseSchema.superRefine((v, ctx) => {
+  const rec = v as Record<string, string | undefined>;
+  for (const [k, msg] of Object.entries(REQUIRED)) {
+    if (!rec[k] || !String(rec[k]).trim()) ctx.addIssue({ code: "custom", path: [k], message: msg });
+  }
+  for (const k of NUMBERS) {
+    const s = String(rec[k] ?? "").trim();
+    if (s && Number.isNaN(Number(s))) ctx.addIssue({ code: "custom", path: [k], message: "Enter a number" });
+  }
+});
+
+type PumpForm = z.infer<typeof BaseSchema>;
+type Key = FieldPath<PumpForm>;
+
+const EMPTY = Object.fromEntries(KEYS.map((k) => [k, ""])) as PumpForm;
+/** A new pump starts with the usual units picked. */
+const NEW_DEFAULTS = {
+  ...EMPTY,
+  pump_speed_unit: "rpm",
+  design_flow_unit: "m3/h",
+  design_head_unit: "m",
+  media_density_unit: "kg/m3",
+} as PumpForm;
+
+/** API record → form values (everything as a string, never null). */
+function toForm(d: Record<string, unknown> | undefined): PumpForm {
+  if (!d) return EMPTY;
+  const out: Record<string, string> = {};
+  for (const k of KEYS) {
+    const v = d[k];
+    out[k] = v === null || v === undefined ? "" : String(v);
+  }
+  // Dates arrive as ISO timestamps; the date inputs want YYYY-MM-DD.
+  for (const k of ["doc_date", "bearing_last_chg_dt"]) if (out[k]) out[k] = out[k].slice(0, 10);
+  return out as PumpForm;
+}
+
+/** Inputs of the factory-curve calculation. Changing any of them makes the results out of date. */
+const CALC_INPUTS: Key[] = [
+  "design_impeller_dia", "pump_model", "pump_model_size", "pump_speed", "pump_speed_unit", "design_flow",
+  "design_flow_unit", "design_head", "design_head_unit", "media_name", "media_density", "media_density_unit",
+];
+const CALC_REQUIRED: Key[] = ["pump_speed", "design_flow", "design_head", "media_name", "media_density"];
+const CALC_ERROR = "calc_results" as Key;
+
+/** Labels in page order, for the error summary. */
+const LABELS: Record<string, string> = {
+  company_code: "Customer",
+  tag_no: "Tag no.",
+  pump_code_name: "Pump model",
+  media_name: "Media",
+  operating_temperature: "Operating temperature",
+  media_density: "Density",
+  media_viscosity: "Viscosity",
+  vapor_pressure: "Vapor pressure",
+  media_concentration_percentage: "Concentration",
+  solid_diameter: "Solid diameter",
+  solid_percentage: "Solid percentage",
+  pump_speed: "Speed",
+  design_flow: "Design flow",
+  design_head: "Design head",
+  design_impeller_dia: "Impeller Ø",
+  max_temp: "Max temperature",
+  [CALC_ERROR]: "Performance results",
+  motor_speed: "Motor speed",
+  motor_rated: "Rated power",
+  motor_factor: "Power factor",
+  motor_efficiency: "Motor efficiency",
+  motor_rated_current: "Rated current",
+  voltage: "Voltage",
+  mech_size: "Seal size",
+  mech_main_pre: "Seal main pressure",
+  mech_main_temp: "Seal temperature",
+  suction_pipe_id: "Suction pipe ID",
+  suction_pipe_length: "Suction pipe length",
+  suction_head: "Suction head",
+  discharge_pipe_id: "Discharge pipe ID",
+  discharge_pipe_length_h: "Discharge horizontal length",
+  discharge_pipe_length_v: "Discharge vertical length",
+};
+
+const SECTIONS = [
+  { id: "pe-customer", label: "Customer" },
+  { id: "pe-model", label: "Pump model" },
+  { id: "pe-application", label: "Application" },
+  { id: "pe-performance", label: "Performance" },
+  { id: "pe-materials", label: "Materials" },
+  { id: "pe-motor", label: "Motor" },
+  { id: "pe-seal", label: "Seal" },
+  { id: "pe-flanges", label: "Flanges & piping" },
+  { id: "pe-bearings", label: "Bearings" },
+];
+
+const fixed = (n: number) => (typeof n === "number" && Number.isFinite(n) ? n.toFixed(2) : "");
+
+/* ------------------------------------------------------------------ page */
 
 export default function PumpList({ editId }: { editId?: string } = {}) {
-  const isEditMode = !!editId;
-  const existingPumpDataQuery = useGetPumpDetail(editId ?? null);
-  const { data: existingPumpData } = existingPumpDataQuery;
-  const navigate = useNavigate();
-  /* Setup state and variable */
-  /* page state */
-  const [step, setStep] = useState({
-    "1": false,
-    "2": false,
-    "3": false,
-    "4": false,
-    "5": false,
-  });
+  const isEdit = !!editId;
+  const form = useForm<PumpForm>({ resolver: zodResolver(PumpFormSchema), defaultValues: isEdit ? EMPTY : NEW_DEFAULTS });
+  const c = form.control;
 
-  const [stepName, setStepName] = useState<string>("1");
-  /* data filter state */
-  const [CompanyCode, setCompanyCode] = useState<string>("");
-  const [searchKey, setSearchKey] = useState({
-    pump_lov_search: "",
-    pump_mat_lov_search: "",
-    pump_shaft_seal_lov_search: "",
-    pump_motor_search: "",
-  });
-  /* fetched data state */
-  const [pumpDetailCalData, setPumpDetailCalData] = useState<any>();
-  const [pumpImageFile, setPumpImageFile] = useState<File | null>(null);
-  const [pumpImagePreview, setPumpImagePreview] = useState<string | null>(
-    null,
+  /* data */
+  const pumpQuery = useGetPumpDetail(editId ?? null);
+  const unitQuery = useGetAllUnitLOVData();
+  const lovQuery = useGetAllPumpLOVData();
+  const mediaQuery = useGetMediaLOVData("");
+  const modelQuery = useGetPumpDetailLOV("");
+  const matQuery = useGetMaterialDetailLOV("");
+  const motorQuery = useGetMotorDetailLOV("");
+  const sealQuery = useGetShaftSealDetailLOV("");
+  const companyQuery = useGetAllCompaniesDetail();
+  const pump = (isEdit ? pumpQuery.data : undefined) as Record<string, any> | undefined;
+
+  const loaders = [
+    ...(isEdit ? [{ label: "Pump", query: pumpQuery }] : []),
+    { label: "Units", query: unitQuery },
+    { label: "Lists", query: lovQuery },
+    { label: "Media", query: mediaQuery },
+    { label: "Pump models", query: modelQuery },
+    { label: "Materials", query: matQuery },
+    { label: "Motors", query: motorQuery },
+    { label: "Shaft seals", query: sealQuery },
+    { label: "Customers", query: companyQuery },
+  ];
+
+  /** Unit choices by LOV product name, plus any extra the LOV is missing. */
+  const units = React.useCallback(
+    (product: string, extra: string[] = []): FieldOption[] => {
+      const vals = (unitQuery.data ?? []).filter((r) => r.product_name === product).map((r) => r.data_value ?? "");
+      return [...new Set([...vals, ...extra].filter(Boolean))].map((v) => ({ value: v, label: v }));
+    },
+    [unitQuery.data],
   );
-  const [pumpLOVData, setPumpLOVData] = useState<ComboboxItemProps[]>([]);
-  const [pumpMatLOVData, setPumpMatLOVData] = useState<PumpMatLOVResponse[]>();
-  const [pumpShaftSealData, setPumpShaftSealLOVData] =
-    useState<PumpShaftSealLOVResponse[]>();
-  const [pumpMotorLOVData, setPumpMotorLOVData] =
-    useState<MotorAndCouplingDetail[]>();
-  const [pumpUnitLOVData, setPumpUnitLOVData] = useState<ComboboxItemProps[]>();
-  const [mediaLOVData, setMediaLOVData] = useState<ComboboxItemProps[]>();
-  const [pumpDetailLOVData, setPumpDetailLOVData] =
-    useState<PumpDetailLOVResponse[]>();
-  /* Dropdown option from pump data */
-  const mediaDataQuery = useGetMediaLOVData("");
-  const { data: mediaData } = mediaDataQuery as {
-    data: MediaLOVResponse[];
-  };
-  const { data: companyData } = useGetCompanyDetailByCode(CompanyCode);
-  const pumpDetailLOVResponseQuery = useGetPumpDetailLOV("");
-  const { data: pumpDetailLOVResponse } = pumpDetailLOVResponseQuery;
-  const pumpMatLOVResponseQuery = useGetMaterialDetailLOV("");
-  const { data: pumpMatLOVResponse } = pumpMatLOVResponseQuery as {
-    data: PumpMatLOVResponse[];
-  };
-  const pumpShaftSealLOVResponseQuery = useGetShaftSealDetailLOV("");
-  const { data: pumpShaftSealLOVResponse } = pumpShaftSealLOVResponseQuery as {
-    data: PumpShaftSealLOVResponse[];
-  };
-  const pumpMotorLOVResponseQuery = useGetMotorDetailLOV("");
-  const { data: pumpMotorLOVResponse } = pumpMotorLOVResponseQuery as {
-    data: MotorDetailLOVResponse[];
-  };
-  /* Dropdown option from LOV */
-  const pumpLOVResponseQuery = useGetAllPumpLOVData();
-  const { data: pumpLOVResponse } = pumpLOVResponseQuery;
-  const pumpUnitLOVResponseQuery = useGetAllUnitLOVData();
-  const { data: pumpUnitLOVResponse } = pumpUnitLOVResponseQuery;
+  /** Choices for a pump-data list. */
+  const lov = React.useCallback(
+    (product: string): FieldOption[] =>
+      [...new Set((lovQuery.data ?? []).filter((r) => r.product_name === product).map((r) => r.data_value ?? ""))]
+        .filter(Boolean)
+        .map((v) => ({ value: v, label: v })),
+    [lovQuery.data],
+  );
+  const mediaOptions = React.useMemo(
+    () =>
+      ((mediaQuery.data ?? []) as MediaLOVResponse[])
+        .map((m) => m.media_name ?? "")
+        .filter(Boolean)
+        .map((v) => ({ value: v, label: v })),
+    [mediaQuery.data],
+  );
 
-  /* Mapping Data for drop down option */
-  useEffect(() => {
-    if (
-      pumpLOVResponse &&
-      pumpUnitLOVResponse &&
-      pumpMatLOVResponse &&
-      mediaData
-    ) {
-      const newPumpLOVData = pumpLOVResponse.map((data) => {
-        return {
-          type_name: data.type_name,
-          product_name: data.product_name,
-          value: data.data_value,
-          label: data.data_value,
-        };
-      });
-      const newPumpUnitLOVData = pumpUnitLOVResponse.map((data) => {
-        return {
-          type_name: data.type_name,
-          product_name: data.product_name,
-          value: data.data_value,
-          label: data.data_value,
-        };
-      });
-      const newMediaLOVData = mediaData.map((data) => {
-        return {
-          type_name: "media",
-          product_name: "media",
-          value: data.media_name,
-          label: data.media_name,
-        };
-      });
+  /* load the pump */
+  React.useEffect(() => {
+    if (pump) form.reset(toForm(pump));
+  }, [pump, form]);
 
-      setPumpLOVData(newPumpLOVData);
-      setPumpUnitLOVData(newPumpUnitLOVData);
-      setMediaLOVData(newMediaLOVData);
-    }
-  }, [pumpLOVResponse, pumpUnitLOVResponse, pumpMatLOVResponse, mediaData]);
+  /* photo */
+  const [photo, setPhoto] = React.useState<File | null>(null);
+  const [photoUrl, setPhotoUrl] = React.useState<string | null>(null);
+  React.useEffect(() => () => void (photoUrl && URL.revokeObjectURL(photoUrl)), [photoUrl]);
 
-  const getFormData = (key: string) =>
-    isEditMode ? {} : JSON.parse(localStorage.getItem(key) || "{}");
+  /* ---------------- factory-curve calculation */
+  const calc = useGetCalPumpData();
+  const [cal, setCal] = React.useState<any>();
+  const [calError, setCalError] = React.useState<string | null>(null);
+  const [calcKey, setCalcKey] = React.useState<string | null>(null);
+  /** Own loading flag: the request's promise always settles, so this can't get stuck. */
+  const [calcing, setCalcing] = React.useState(false);
+  const calcInputs = useWatch({ control: c, name: CALC_INPUTS });
+  const currentKey = JSON.stringify(calcInputs);
+  const savedEfficiency = useWatch({ control: c, name: "pump_efficiency" });
+  const hasResults = !!savedEfficiency || !!cal;
+  const stale = hasResults && calcKey !== null && calcKey !== currentKey;
 
-  /* Tab 1 */
-  type PumpGeneralDetail = z.infer<typeof PumpDetailFormSchema>;
-  const formPumpGeneralDetail = useForm<PumpGeneralDetail>({
-    resolver: zodResolver(PumpDetailFormSchema),
-    defaultValues: getFormData("formData1"),
-  });
-
-  const generalDetailCurrentValue = formPumpGeneralDetail.getValues();
-
-  /* Tab 2 */
-  type MaterialAndImpellerDetail = z.infer<typeof MaterialDetailFormSchema>;
-  const formMaterialDetail = useForm<MaterialAndImpellerDetail>({
-    resolver: zodResolver(MaterialDetailFormSchema),
-    defaultValues: getFormData("formData2"),
-  });
-
-  const materialDetailCurrentValue = formMaterialDetail.getValues();
-
-  /* Tab 3 */
-  type MotorAndCouplingDetail = z.infer<
-    typeof MotorAndCouplingDetailFormSchema
-  >;
-  const formMotorAndCouplingDetail = useForm<MotorAndCouplingDetail>({
-    resolver: zodResolver(MotorAndCouplingDetailFormSchema),
-    defaultValues: getFormData("formData3"),
-  });
-
-  const motorAndCouplingDetailCurrentValue =
-    formMotorAndCouplingDetail.getValues();
-
-  /* Tab 4 */
-  type MechanicalSealDetail = z.infer<typeof MechanicalSealDetailFormSchema>;
-  const formMechanicalSealDetail = useForm<MechanicalSealDetail>({
-    resolver: zodResolver(MechanicalSealDetailFormSchema),
-    defaultValues: getFormData("formData4"),
-  });
-
-  const mechanicalSealDetailCurrentValue = formMechanicalSealDetail.getValues();
-
-  /* Tab 5 */
-  type FlangeAndBearingDetail = z.infer<
-    typeof FlangeAndBearingDetailFormSchema
-  >;
-  const formFlangeAndBearingDetail = useForm<FlangeAndBearingDetail>({
-    resolver: zodResolver(FlangeAndBearingDetailFormSchema),
-    defaultValues: getFormData("formData5"),
-  });
-
-  /* Pre-populate forms when editing existing pump */
-  useEffect(() => {
-    if (!isEditMode || !existingPumpData) return;
-    const d = existingPumpData as any;
-    const toDateOnly = (val: string | null | undefined) => {
-      if (!val) return "";
-      return val.slice(0, 10);
+  const calcPayload = () => {
+    const v = form.getValues();
+    return {
+      pump_lov_id: v.pump_lov_id,
+      ...Object.fromEntries(CALC_INPUTS.map((k) => [k, (v as any)[k] ?? ""])),
     };
-    formPumpGeneralDetail.reset({
-      company_id: d.company_id ?? "",
-      company_code: d.company_code ?? "",
-      customer_industry_group: d.customer_industry_group ?? "",
-      company_name_en: d.company_name_en ?? "",
-      address_en: d.address_en ?? "",
-      company_name_th: d.company_name_th ?? "",
-      address_th: d.address_th ?? "",
-      map: d.map ?? "",
-      province: d.province ?? "",
-      sales_area: d.sales_area ?? "",
-      doc_customer: d.doc_customer ?? "",
-      doc_no: d.doc_no ?? "",
-      doc_date: d.doc_date ?? "",
-      tag_no: d.tag_no ?? "",
-      serial_no: d.serial_no ?? "",
-      pump_lov_id: d.pump_lov_id ?? "",
-      pump_code_name: d.pump_code_name ?? "",
-      pump_brand: d.pump_brand ?? "",
-      pump_model: d.pump_model ?? "",
-      pump_model_size: d.pump_model_size ?? "",
-      pump_design: d.pump_design ?? "",
-      pump_standard: d.pump_standard ?? "",
-      pump_standard_no: d.pump_standard_no ?? "",
-      pump_flange_con_std: d.pump_flange_con_std ?? "",
-      pump_type_name: d.pump_type_name ?? "",
-      pump_stage: d.pump_stage ?? "",
-      pump_seal_chamber: d.pump_seal_chamber ?? "",
-      pump_oil_seal: d.pump_oil_seal ?? "",
-      pump_max_temp: d.pump_max_temp ?? "",
-      pump_suction_size_id: d.pump_suction_size_id ?? "",
-      pump_suction_size: d.pump_suction_size ?? "",
-      pump_suction_rating: d.pump_suction_rating ?? "",
-      pump_discharge_size_id: d.pump_discharge_size_id ?? "",
-      pump_discharge_size: d.pump_discharge_size ?? "",
-      pump_discharge_rating: d.pump_discharge_rating ?? "",
-      pump_impeller_max_size: d.pump_impeller_max_size ?? "",
-      pump_impeller_type: d.pump_impeller_type ?? "",
-      base_plate_id: d.base_plate_id ?? "",
-      base_plate: d.base_plate ?? "",
-      location: d.location ?? "",
-      pump_status: d.pump_status ?? "",
-      design_impeller_dia: d.design_impeller_dia ?? "",
-      max_temp: d.max_temp ?? "",
-      pump_speed: d.pump_speed ?? "",
-      pump_speed_unit: d.pump_speed_unit ?? "",
-      min_flow: d.min_flow ?? "",
-      min_flow_unit: d.min_flow_unit ?? "",
-      design_flow: d.design_flow ?? "",
-      design_flow_unit: d.design_flow_unit ?? "",
-      max_flow: d.max_flow ?? "",
-      max_flow_unit: d.max_flow_unit ?? "",
-      bep_flow: d.bep_flow ?? "",
-      bep_flow_unit: d.bep_flow_unit ?? "",
-      shut_off_head: d.shut_off_head ?? "",
-      shut_off_head_unit: d.shut_off_head_unit ?? "",
-      min_head: d.min_head ?? "",
-      min_head_unit: d.min_head_unit ?? "",
-      design_head: d.design_head ?? "",
-      design_head_unit: d.design_head_unit ?? "",
-      max_head: d.max_head ?? "",
-      max_head_unit: d.max_head_unit ?? "",
-      bep_head: d.bep_head ?? "",
-      bep_head_unit: d.bep_head_unit ?? "",
-      npshr: d.npshr ?? "",
-      npshr_unit: d.npshr_unit ?? "",
-      pump_efficiency: d.pump_efficiency ?? "",
-      pump_efficiency_unit: d.pump_efficiency_unit ?? "",
-      hyd_power: d.hyd_power ?? "",
-      hyd_power_unit: d.hyd_power_unit ?? "",
-      power_min_flow: d.power_min_flow ?? "",
-      power_min_flow_unit: d.power_min_flow_unit ?? "",
-      power_required_cal: d.power_required_cal ?? "",
-      power_required_cal_unit: d.power_required_cal_unit ?? "",
-      power_max_flow: d.power_max_flow ?? "",
-      power_max_flow_unit: d.power_max_flow_unit ?? "",
-      power_bep_flow: d.power_bep_flow ?? "",
-      power_bep_flow_unit: d.power_bep_flow_unit ?? "",
-      media_lov_id: d.media_lov_id ?? "",
-      media_name: d.media_name ?? "",
-      media_density: d.media_density ?? "",
-      media_density_unit: d.media_density_unit ?? "",
-      media_viscosity: d.media_viscosity ?? "",
-      media_viscosity_unit: d.media_viscosity_unit ?? "",
-      media_concentration_percentage: d.media_concentration_percentage ?? "",
-      operating_temperature: d.operating_temperature ?? "",
-      vapor_pressure: d.vapor_pressure ?? "",
-      vapor_pressure_unit: d.vapor_pressure_unit ?? "",
-      solid_type: d.solid_type ?? "",
-      solid_diameter: d.solid_diameter ?? "",
-      solid_percentage: d.solid_percentage ?? "",
-    });
-    formMaterialDetail.reset({
-      mat_lov_id: d.mat_lov_id ?? "",
-      mat_code_name: d.mat_code_name ?? "",
-      pump_type_mat: d.pump_type_mat ?? "",
-      pump_mat_code: d.pump_mat_code ?? "",
-      casing_mat: d.casing_mat ?? "",
-      casing_cover_mat: d.casing_cover_mat ?? "",
-      impeller_mat: d.impeller_mat ?? "",
-      liner_mat: d.liner_mat ?? "",
-      pump_base_mat: d.pump_base_mat ?? "",
-      pump_head_mat: d.pump_head_mat ?? "",
-      pump_head_cover_mat: d.pump_head_cover_mat ?? "",
-      stage_casing_diffuser_mat: d.stage_casing_diffuser_mat ?? "",
-    });
-    formMotorAndCouplingDetail.reset({
-      motor_lov_id: d.motor_lov_id ?? "",
-      motor_code_name: d.motor_code_name ?? "",
-      motor_model: d.motor_model ?? "",
-      motor_brand: d.motor_brand ?? "",
-      motor_drive: d.motor_drive ?? "",
-      motor_standard: d.motor_standard ?? "",
-      motor_ie: d.motor_ie ?? "",
-      motor_speed: d.motor_speed ?? "",
-      motor_speed_unit: d.motor_speed_unit ?? "",
-      motor_rated: d.motor_rated ?? "",
-      motor_rated_unit: d.motor_rated_unit ?? "",
-      motor_factor: d.motor_factor ?? "",
-      motor_connection: d.motor_connection ?? "",
-      motor_phase: d.motor_phase ?? "",
-      motor_efficiency: d.motor_efficiency ?? "",
-      motor_efficiency_unit: d.motor_efficiency_unit ?? "",
-      motor_rated_current: d.motor_rated_current ?? "",
-      motor_rated_current_unit: d.motor_rated_current_unit ?? "",
-      motor_serial_no: d.motor_serial_no ?? "",
-      voltage: d.voltage ?? "",
-      voltage_unit: d.voltage_unit ?? "",
-      suggest_motor: d.suggest_motor ?? "",
-      coup_type: d.coup_type ?? "",
-    });
-    formMechanicalSealDetail.reset({
-      shaft_seal_lov_id: d.shaft_seal_lov_id ?? "",
-      shaft_seal_code_name: d.shaft_seal_code_name ?? "",
-      shaft_seal_design: d.shaft_seal_design ?? "",
-      shaft_seal_brand: d.shaft_seal_brand ?? "",
-      shaft_seal_model: d.shaft_seal_model ?? "",
-      shaft_seal_material: d.shaft_seal_material ?? "",
-      mech_size: d.mech_size ?? "",
-      mech_size_unit: d.mech_size_unit ?? "",
-      seal_cham: d.seal_cham ?? "",
-      mechanical_seal_api_plan: d.mechanical_seal_api_plan ?? "",
-      mech_main_pre: d.mech_main_pre ?? "",
-      mech_main_pre_unit: d.mech_main_pre_unit ?? "",
-      mech_main_temp: d.mech_main_temp ?? "",
-    });
-    formFlangeAndBearingDetail.reset({
-      bearing_nde_one: d.bearing_nde_one ?? "",
-      bearing_nde_two: d.bearing_nde_two ?? "",
-      bearing_de_one: d.bearing_de_one ?? "",
-      bearing_de_two: d.bearing_de_two ?? "",
-      bearing_lubric_type: d.bearing_lubric_type ?? "",
-      bearing_lubric_brand: d.bearing_lubric_brand ?? "",
-      bearing_lubric_no: d.bearing_lubric_no ?? "",
-      oil_seal: d.oil_seal ?? "",
-      rotation_de: d.rotation_de ?? "",
-      bearing_last_chg_dt: toDateOnly(d.bearing_last_chg_dt),
-      tank_position: d.tank_position ?? "",
-      tank_design: d.tank_design ?? "",
-      tank_pressure: d.tank_pressure ?? "",
-      flang_con_std: d.flang_con_std ?? "",
-      pump_suction_rating: d.pump_suction_rating ?? "",
-      pump_suction_size: d.pump_suction_size ?? "",
-      suction_pipe_id: d.suction_pipe_id ?? "",
-      suction_pipe_id_unit: d.suction_pipe_id_unit ?? "",
-      suction_pipe_sch: d.suction_pipe_sch ?? "",
-      suction_pipe_size: d.suction_pipe_size ?? "",
-      suction_pipe_length: d.suction_pipe_length ?? "",
-      suction_pipe_length_unit: d.suction_pipe_length_unit ?? "",
-      suction_elbow: d.suction_elbow ?? "",
-      suction_tee: d.suction_tee ?? "",
-      suction_reducer: d.suction_reducer ?? "",
-      suction_valve: d.suction_valve ?? "",
-      suction_y_strainer: d.suction_y_strainer ?? "",
-      suction_other: d.suction_other ?? "",
-      suction_equi_length: d.suction_equi_length ?? "",
-      suction_head: d.suction_head ?? "",
-      suction_head_unit: d.suction_head_unit ?? "",
-      suction_velo: d.suction_velo ?? "",
-      suction_velo_unit: d.suction_velo_unit ?? "",
-      pump_discharge_rating: d.pump_discharge_rating ?? "",
-      pump_discharge_size: d.pump_discharge_size ?? "",
-      discharge_pipe_sch: d.discharge_pipe_sch ?? "",
-      discharge_pipe_size: d.discharge_pipe_size ?? "",
-      discharge_pipe_id: d.discharge_pipe_id ?? "",
-      discharge_pipe_id_unit: d.discharge_pipe_id_unit ?? "",
-      discharge_pipe_length_h: d.discharge_pipe_length_h ?? "",
-      discharge_pipe_length_h_unit: d.discharge_pipe_length_h_unit ?? "",
-      discharge_pipe_length_v: d.discharge_pipe_length_v ?? "",
-      discharge_pipe_length_v_unit: d.discharge_pipe_length_v_unit ?? "",
-      discharge_elbow: d.discharge_elbow ?? "",
-      discharge_tee: d.discharge_tee ?? "",
-      discharge_reducer: d.discharge_reducer ?? "",
-      discharge_valve: d.discharge_valve ?? "",
-      discharge_y_strainer: d.discharge_y_strainer ?? "",
-      discharge_other: d.discharge_other ?? "",
-      discharge_equi_length: d.discharge_equi_length ?? "",
-      discharge_head: d.discharge_head ?? "",
-      discharge_velo: d.discharge_velo ?? "",
-      discharge_velo_unit: d.discharge_velo_unit ?? "",
-    });
-  }, [existingPumpData]);
-
-  /* const flangeAndBearingCurrentValue = formFlangeAndBearingDetail.getValues(); */
-
-  const handleNextStep = (
-    currentStep: string,
-    nextName: string,
-    formName: UseFormReturn<any>,
-  ) => {
-    formName.handleSubmit(
-      (data) => {
-        if (!isEditMode) {
-          localStorage.setItem(`formData${currentStep}`, JSON.stringify(data));
-        }
-        setStep((prev) => ({
-          ...prev,
-          [currentStep]: true,
-        }));
-        setStepName(nextName);
-      },
-      (errors) => {
-        console.error("Validation errors:", errors);
-      },
-    )();
   };
 
-  console.log(stepName);
-
-  const handlePreviousStep = (currentStep: string, stepName: string) => {
-    setStep((prev) => ({
-      ...prev,
-      [Number(currentStep) - 1]: false,
-      [currentStep]: false,
-    }));
-    setStepName(stepName);
-  };
-
-  const handleLOVDataFilter = (name: string, type: string) => {
-    if (type === "pump_data") {
-      const filterData = pumpLOVData?.filter((data) => {
-        return data.product_name === name;
-      });
-      return filterData;
+  /** Puts the calculated numbers into the form. */
+  const applyCal = (d: any) => {
+    const set = (k: Key, val: string) => form.setValue(k, val as any, { shouldDirty: true });
+    if (d.impeller_dia_estimated && d.impeller_dia_used != null) set("design_impeller_dia", String(d.impeller_dia_used));
+    set("min_flow", fixed(d.min_flow_point?.point_flow));
+    set("min_head", fixed(d.min_flow_point?.point_head));
+    set("max_flow", fixed(d.max_flow_point?.point_flow));
+    set("max_head", fixed(d.max_flow_point?.point_head));
+    set("bep_flow", fixed(d.bep_point?.point_flow));
+    set("bep_head", fixed(d.bep_point?.point_head));
+    set("shut_off_head", fixed(d.shut_off_head));
+    set("npshr", fixed(d.npshr));
+    set("pump_efficiency", fixed(d.operation_point?.eff));
+    set("hyd_power", fixed(d.hydraulic_power_kW));
+    set("power_min_flow", fixed(d.power_min_flow_kW));
+    set("power_max_flow", fixed(d.power_max_flow_kW));
+    set("power_required_cal", fixed(d.power_required_cal_kW));
+    set("power_bep_flow", fixed(d.power_bep_kW));
+    const u = d.units ?? {};
+    const flowU = u.unit_flow ?? form.getValues("design_flow_unit") ?? "";
+    const headU = u.unit_head ?? form.getValues("design_head_unit") ?? "";
+    for (const k of ["min_flow_unit", "max_flow_unit", "bep_flow_unit"] as Key[]) set(k, String(flowU));
+    for (const k of ["min_head_unit", "max_head_unit", "bep_head_unit", "shut_off_head_unit", "npshr_unit"] as Key[])
+      set(k, String(headU));
+    for (const k of ["hyd_power_unit", "power_min_flow_unit", "power_max_flow_unit", "power_required_cal_unit", "power_bep_flow_unit"] as Key[])
+      set(k, "kW");
+    set("pump_efficiency_unit", String(u.unit_eff ?? "%"));
+    if (d.suction_velo_m_s != null) {
+      set("suction_velo", fixed(d.suction_velo_m_s));
+      set("suction_velo_unit", "m/s");
     }
-    if (type === "pump_unit") {
-      const filterData = pumpUnitLOVData?.filter((data) => {
-        return data.product_name == name;
-      });
-      return filterData;
+    if (d.discharge_velo_m_s != null) {
+      set("discharge_velo", fixed(d.discharge_velo_m_s));
+      set("discharge_velo_unit", "m/s");
     }
   };
 
-  const handleResetCompanyDetailLOV = (data: CompaniesResponse) => {
-    formPumpGeneralDetail.reset({
-      ...generalDetailCurrentValue,
-      company_id: data.company_id ?? "",
-      company_code: data.customer_code ?? "",
-      customer_industry_group: data.customer_industry_group ?? "",
-      company_name_en: data.company_name_en ?? "",
-      address_en: data.address_en ?? "",
-      company_name_th: data.company_name_th ?? "",
-      address_th: data.address_th ?? "",
-      map: data.map ?? "",
-      province: data.province ?? "",
-      sales_area: data.sales_area ?? "",
-    });
+  /** Runs the calculation. `apply`: write the results into the form (Recalculate), or only draw the curve (on load). */
+  const runCalc = async (apply: boolean) => {
+    const key = JSON.stringify(form.getValues(CALC_INPUTS));
+    setCalcing(true);
+    try {
+      const timeout = new Promise<never>((_, reject) => setTimeout(() => reject(new Error("timeout")), 30_000));
+      const d: any = await Promise.race([calc.mutateAsync(calcPayload() as any), timeout]);
+      if (d?.error) {
+        setCal(undefined);
+        setCalError(String(d.error));
+        return;
+      }
+      setCal(d);
+      setCalError(null);
+      if (apply) {
+        applyCal(d);
+        form.clearErrors(CALC_ERROR);
+      }
+      // Results now match these inputs (re-read: the impeller Ø may have been filled in).
+      setCalcKey(apply ? JSON.stringify(form.getValues(CALC_INPUTS)) : key);
+    } catch (e) {
+      setCal(undefined);
+      setCalError(
+        e instanceof Error && e.message === "timeout"
+          ? "The calculation took too long. Try again."
+          : "Couldn’t reach the calculation service. Try again.",
+      );
+    } finally {
+      setCalcing(false);
+    }
   };
 
-  const handleResetPumpDetailLOV = (data: PumpDetailLOVResponse) => {
-    formPumpGeneralDetail.reset({
-      ...generalDetailCurrentValue,
-      pump_lov_id: data.pump_lov_id ?? "",
-      pump_code_name: data.pump_code_name ?? "",
-      pump_brand: data.pump_brand ?? "",
-      pump_model: data.pump_model ?? "",
-      pump_model_size: data.pump_model_size ?? "",
-      pump_design: data.pump_design ?? "",
-      pump_standard: data.pump_standard ?? "",
-      pump_standard_no: data.pump_standard_no ?? "",
-      pump_impeller_type: data.pump_impeller_type ?? "",
-      pump_flange_con_std: data.pump_flange_con_std ?? "",
-      pump_type_name: data.pump_type_name ?? "",
-      pump_stage: data.pump_stage ?? "",
-      pump_seal_chamber: data.pump_seal_chamber ?? "",
-      pump_oil_seal: data.pump_oil_seal ?? "",
-      pump_max_temp: data.pump_max_temp ?? "",
-      pump_suction_size_id: data.pump_suction_size_id ?? "",
-      pump_suction_size: data.pump_suction_size ?? "",
-      pump_suction_rating: data.pump_suction_rating ?? "",
-      pump_discharge_size_id: data.pump_discharge_size_id ?? "",
-      pump_discharge_size: data.pump_discharge_size ?? "",
-      pump_discharge_rating: data.pump_discharge_rating ?? "",
-      pump_impeller_max_size: data.pump_impeller_max_size ?? "",
-    });
+  const recalculate = async () => {
+    const ok = await form.trigger(CALC_REQUIRED);
+    if (ok) runCalc(true);
   };
 
-  const handleResetMediaLOV = (data: MediaLOVResponse) => {
-    formPumpGeneralDetail.reset({
-      ...generalDetailCurrentValue,
-      media_lov_id: data.media_lov_id ?? "",
-      media_name: data.media_name ?? "",
-      media_density: data.media_density ?? "",
-      media_density_unit: data.media_density_unit ?? "",
-      media_viscosity: data.media_viscosity ?? "",
-      media_viscosity_unit: data.media_viscosity_unit ?? "",
-      media_concentration_percentage: data.media_concentration_percentage ?? "",
-      operating_temperature: data.operating_temperature ?? "",
-      vapor_pressure: data.vapor_pressure ?? "",
-      vapor_pressure_unit: data.vapor_pressure_unit ?? "",
+  // Edit: draw the curve for the saved duty point (keeps the saved numbers).
+  const loadedFor = React.useRef<string | null>(null);
+  React.useEffect(() => {
+    if (!pump || !editId || loadedFor.current === editId) return;
+    loadedFor.current = editId;
+    const v = toForm(pump) as any;
+    setCalcKey(JSON.stringify(CALC_INPUTS.map((k) => v[k])));
+    if (CALC_REQUIRED.every((k) => String(v[k] ?? "").trim())) runCalc(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pump]);
+
+  /* ---------------- catalogue picks */
+  const setMany = (vals: Record<string, string | undefined | null>) => {
+    for (const [k, v] of Object.entries(vals)) form.setValue(k as Key, (v ?? "") as any, { shouldDirty: true, shouldValidate: true });
+  };
+  const pickCompany = (d: CompaniesResponse) =>
+    setMany({
+      company_id: d.company_id != null ? String(d.company_id) : "",
+      company_code: d.customer_code,
+      customer_industry_group: d.customer_industry_group,
+      company_name_en: d.company_name_en,
+      company_name_th: d.company_name_th,
+      address_en: d.address_en,
+      address_th: d.address_th,
+      map: d.map,
+      province: d.province,
+      sales_area: d.sales_area,
+    });
+  const pickModel = (d: PumpDetailLOVResponse) =>
+    setMany({
+      pump_lov_id: d.pump_lov_id, pump_code_name: d.pump_code_name, pump_brand: d.pump_brand, pump_model: d.pump_model,
+      pump_model_size: d.pump_model_size, pump_design: d.pump_design, pump_standard: d.pump_standard,
+      pump_standard_no: d.pump_standard_no, pump_impeller_type: d.pump_impeller_type, pump_flange_con_std: d.pump_flange_con_std,
+      pump_type_name: d.pump_type_name, pump_stage: d.pump_stage, pump_seal_chamber: d.pump_seal_chamber,
+      pump_oil_seal: d.pump_oil_seal, pump_max_temp: d.pump_max_temp, pump_suction_size_id: d.pump_suction_size_id,
+      pump_suction_size: d.pump_suction_size, pump_suction_rating: d.pump_suction_rating,
+      pump_discharge_size_id: d.pump_discharge_size_id, pump_discharge_size: d.pump_discharge_size,
+      pump_discharge_rating: d.pump_discharge_rating, pump_impeller_max_size: d.pump_impeller_max_size,
+    });
+  const pickMedia = (name: string) => {
+    const m = ((mediaQuery.data ?? []) as MediaLOVResponse[]).find((x) => x.media_name === name);
+    if (!m) return;
+    setMany({
+      media_lov_id: m.media_lov_id, media_density: m.media_density, media_density_unit: m.media_density_unit,
+      media_viscosity: m.media_viscosity, media_viscosity_unit: m.media_viscosity_unit,
+      media_concentration_percentage: m.media_concentration_percentage, operating_temperature: m.operating_temperature,
+      vapor_pressure: m.vapor_pressure, vapor_pressure_unit: m.vapor_pressure_unit,
     });
   };
-
-  const handleResetMatLOV = (data: PumpMatLOVResponse) => {
-    formMaterialDetail.reset({
-      ...materialDetailCurrentValue,
-      mat_lov_id: data.mat_lov_id ?? "",
-      mat_code_name: data.mat_code_name ?? "",
-      pump_type_mat: data.pump_type_mat ?? "",
-      pump_mat_code: data.pump_mat_code ?? "",
-      casing_mat: data.casing_mat ?? "",
-      casing_cover_mat: data.casing_cover_mat ?? "",
-      impeller_mat: data.impeller_mat ?? "",
-      liner_mat: data.liner_mat ?? "",
-      pump_base_mat: data.pump_base_mat ?? "",
-      pump_head_mat: data.pump_head_mat ?? "",
-      pump_head_cover_mat: data.pump_head_cover_mat ?? "",
-      stage_casing_diffuser_mat: data.stage_casing_diffuser_mat ?? "",
+  const pickMaterial = (d: PumpMatLOVResponse) =>
+    setMany({
+      mat_lov_id: d.mat_lov_id, mat_code_name: d.mat_code_name, pump_type_mat: d.pump_type_mat, pump_mat_code: d.pump_mat_code,
+      casing_mat: d.casing_mat, casing_cover_mat: d.casing_cover_mat, impeller_mat: d.impeller_mat, liner_mat: d.liner_mat,
+      pump_base_mat: d.pump_base_mat, pump_head_mat: d.pump_head_mat, pump_head_cover_mat: d.pump_head_cover_mat,
+      stage_casing_diffuser_mat: d.stage_casing_diffuser_mat,
     });
-  };
-
-  const handleResetMotorLOV = (data: MotorDetailLOVResponse) => {
-    formMotorAndCouplingDetail.reset({
-      ...motorAndCouplingDetailCurrentValue,
-      motor_lov_id: data.motor_lov_id ?? "",
-      motor_code_name: data.motor_code_name ?? "",
-      motor_model: data.motor_model ?? "",
-      motor_serial_no: data.motor_serial_no ?? "",
-      motor_brand: data.motor_brand ?? "",
-      motor_drive: data.motor_drive ?? "",
-      motor_standard: data.motor_standard ?? "",
-      motor_ie: data.motor_ie ?? "",
-      motor_speed: data.motor_speed ?? "",
-      motor_speed_unit: data.motor_speed_unit ?? "",
-      motor_rated: data.motor_rated ?? "",
-      motor_rated_unit: data.motor_rated_unit ?? "",
-      motor_factor: data.motor_factor ?? "",
-      motor_connection: data.motor_connection ?? "",
-      motor_phase: data.motor_phase ?? "",
-      motor_efficiency: data.motor_efficiency ?? "",
-      motor_efficiency_unit: data.motor_efficiency_unit ?? "",
-      motor_rated_current: data.motor_rated_current ?? "",
-      motor_rated_current_unit: data.motor_rated_current_unit ?? "",
+  const pickMotor = (d: MotorDetailLOVResponse) =>
+    setMany({
+      motor_lov_id: d.motor_lov_id, motor_code_name: d.motor_code_name, motor_model: d.motor_model, motor_brand: d.motor_brand,
+      motor_drive: d.motor_drive, motor_standard: d.motor_standard, motor_ie: d.motor_ie, motor_speed: d.motor_speed,
+      motor_speed_unit: d.motor_speed_unit, motor_rated: d.motor_rated, motor_rated_unit: d.motor_rated_unit,
+      motor_factor: d.motor_factor, motor_connection: d.motor_connection, motor_phase: d.motor_phase,
+      motor_efficiency: d.motor_efficiency, motor_efficiency_unit: d.motor_efficiency_unit,
+      motor_rated_current: d.motor_rated_current, motor_rated_current_unit: d.motor_rated_current_unit,
+      ...(d.coup_type ? { coup_type: d.coup_type } : {}),
     });
-  };
-
-  const handleResetMechanicalSealLOV = (data: PumpShaftSealLOVResponse) => {
-    formMechanicalSealDetail.reset({
-      ...mechanicalSealDetailCurrentValue,
-      shaft_seal_lov_id: data.shaft_seal_lov_id ?? "",
-      shaft_seal_code_name: data.shaft_seal_code_name ?? "",
-      shaft_seal_design: data.shaft_seal_design ?? "",
-      shaft_seal_brand: data.shaft_seal_brand ?? "",
-      shaft_seal_model: data.shaft_seal_model ?? "",
-      shaft_seal_material: data.shaft_seal_material ?? "",
-      mechanical_seal_api_plan: data.mechanical_seal_api_plan ?? "",
+  const pickSeal = (d: PumpShaftSealLOVResponse) =>
+    setMany({
+      shaft_seal_lov_id: d.shaft_seal_lov_id, shaft_seal_code_name: d.shaft_seal_code_name, shaft_seal_design: d.shaft_seal_design,
+      shaft_seal_brand: d.shaft_seal_brand, shaft_seal_model: d.shaft_seal_model, shaft_seal_material: d.shaft_seal_material,
+      mechanical_seal_api_plan: d.mechanical_seal_api_plan,
     });
-  };
 
+  /* ---------------- save */
   const createMutation = useCreatePumpDetail();
   const updateMutation = useUpdatePumpDetail();
-  const uploadImageMutation = useUploadPumpImage();
-  const localstorage = window.localStorage.getItem("user");
-  const userData = localstorage !== null ? JSON.parse(localstorage) : null;
-  const handleDataSubmit = () => {
-    const form1 = formPumpGeneralDetail.getValues();
-    const form2 = formMaterialDetail.getValues();
-    const form3 = formMotorAndCouplingDetail.getValues();
-    const form4 = formMechanicalSealDetail.getValues();
-    const form5 = formFlangeAndBearingDetail.getValues();
-    const data = {
-      ...form1,
-      ...form2,
-      ...form3,
-      ...form4,
-      ...form5,
-      updated_at: new Date().toISOString(),
-      updated_by: userData?.user.user_email,
-    };
-    if (isEditMode && editId) {
-      if (pumpImageFile) {
-        uploadImageMutation.mutate({ id: editId, file: pumpImageFile });
-      }
-      updateMutation.mutate(
-        { id: editId, data },
-        {
-          onSuccess: () => {
-            navigate({ to: "/pump/pump_detail", search: { id: editId } });
-          },
-        },
-      );
-    } else {
-      createMutation.mutate(
-        {
-          ...data,
-          created_at: new Date().toISOString(),
-          created_by: userData?.user.user_email,
-        },
-        {
-          onSuccess: (response: any) => {
-            if (pumpImageFile && response?.pump_id) {
-              uploadImageMutation.mutate({
-                id: response.pump_id,
-                file: pumpImageFile,
-              });
-            }
-          },
-        },
-      );
+  const uploadMutation = useUploadPumpImage();
+  const userEmail = React.useMemo(() => {
+    const raw = window.localStorage.getItem("user");
+    return raw ? JSON.parse(raw)?.user?.user_email : undefined;
+  }, []);
+
+  const onSave = async (values: PumpForm) => {
+    if (stale) {
+      form.setError(CALC_ERROR, { message: "Out of date — press Recalculate" });
+      throw new Error("stale");
     }
+    const now = new Date().toISOString();
+    const data = { ...values, updated_at: now, updated_by: userEmail };
+    if (isEdit && editId) {
+      await updateMutation.mutateAsync({ id: editId, data });
+      if (photo) await uploadMutation.mutateAsync({ id: editId, file: photo });
+      return { pump_id: editId };
+    }
+    const res: any = await createMutation.mutateAsync({ ...data, created_at: now, created_by: userEmail });
+    if (photo && res?.pump_id) await uploadMutation.mutateAsync({ id: res.pump_id, file: photo });
+    return res;
   };
 
-  const { mutate, isPending, isError } = useGetCalPumpData();
+  const v = useWatch({ control: c }) as PumpForm;
+  const title = isEdit ? "Edit pump" : "Add pump";
+  const subtitle = isEdit
+    ? [v.pump_code_name, v.tag_no && `Tag ${v.tag_no}`].filter(Boolean).join(" · ") || undefined
+    : "Pick the customer and pump model, then fill in the duty point.";
 
-  const handleCalculateClick = () => {
-    const calculateFormSchema = z.object({
-      // Optional: when blank the backend estimates it from the design flow/head.
-      design_impeller_dia: z.string().optional(),
-      pump_model: z.string().min(1),
-      pump_model_size: z.string().min(1),
-      pump_speed: z.string().min(1),
-      pump_speed_unit: z.string().min(1),
-      design_flow: z.string().min(1),
-      design_flow_unit: z.string().min(1),
-      design_head: z.string().min(1),
-      design_head_unit: z.string().min(1),
-      media_name: z.string().min(1),
-      media_density: z.string().min(1),
-      media_density_unit: z.string().min(1),
-    });
-
-    const formValues = {
-      design_impeller_dia:
-        formPumpGeneralDetail.getValues("design_impeller_dia") ?? "",
-      pump_model: formPumpGeneralDetail.getValues("pump_model") ?? "",
-      pump_model_size: formPumpGeneralDetail.getValues("pump_model_size") ?? "",
-      pump_speed: formPumpGeneralDetail.getValues("pump_speed") ?? "",
-      pump_speed_unit: formPumpGeneralDetail.getValues("pump_speed_unit") ?? "",
-      design_flow: formPumpGeneralDetail.getValues("design_flow") ?? "",
-      design_flow_unit:
-        formPumpGeneralDetail.getValues("design_flow_unit") ?? "",
-      design_head: formPumpGeneralDetail.getValues("design_head") ?? "",
-      design_head_unit:
-        formPumpGeneralDetail.getValues("design_head_unit") ?? "",
-      media_name: formPumpGeneralDetail.getValues("media_name") ?? "",
-      media_density: formPumpGeneralDetail.getValues("media_density") ?? "",
-      media_density_unit:
-        formPumpGeneralDetail.getValues("media_density_unit") ?? "",
-    };
-
-    const result = calculateFormSchema.safeParse(formValues);
-    if (!result.success) {
-      const errors: { [key: string]: any } = result.error.flatten().fieldErrors;
-
-      Object.keys(formValues).forEach((key) => {
-        if (errors[key]) {
-          formPumpGeneralDetail.setError(key as any, {
-            message: "*Please fill in the required fields",
-          });
-        } else {
-          formPumpGeneralDetail.clearErrors(key as any);
-        }
-      });
-      return;
-    }
-
-    Object.keys(formValues).forEach((key) => {
-      formPumpGeneralDetail.clearErrors(key as any);
-    });
-
-    mutate(formValues, {
-      onSuccess: (data) => {
-        console.log("✅ success:", data);
-        // The API answers 200 with { error } when it can't calculate (curve not found,
-        // point outside the impeller family, ...) — show it instead of crashing below.
-        if (data?.error) {
-          formPumpGeneralDetail.setError("design_impeller_dia", {
-            message: String(data.error),
-          });
-          return;
-        }
-        setPumpDetailCalData(data);
-      },
-      onError: (err: any) => {
-        console.error("❌ failed:", err.message);
-      },
-    });
+  const choice = (name: Key, label: string, product: string, extra?: { optional?: boolean; className?: string }) => {
+    const opts = lov(product);
+    return opts.length ? (
+      <SelectField control={c} name={name} label={label} options={opts} optional={extra?.optional} className={extra?.className} />
+    ) : (
+      <TextField control={c} name={name} label={label} optional={extra?.optional} className={extra?.className} />
+    );
   };
 
-  /* {
-    "design_impeller_dia": "197",
-    "model_short": "KDIN",
-    "pump_model_size": "150-20",
-    "pump_speed": "1450",
-    "pump_speed_unit": "rpm",
-    "design_flow": "225",
-    "design_flow_unit": "m³/h",
-    "design_head": "11.3",
-    "design_head_unit": "m",
-    "media": "Water (70)",
-    "density": "0.998",
-    "density_unit": "sg"
-  } */
-
-  useEffect(() => {
-    if (pumpDetailCalData) {
-      formPumpGeneralDetail.reset({
-        ...generalDetailCurrentValue,
-        // Impeller diameter was left blank: fill in the size estimated from the
-        // design flow/head point.
-        ...(pumpDetailCalData.impeller_dia_estimated &&
-        pumpDetailCalData.impeller_dia_used != null
-          ? { design_impeller_dia: String(pumpDetailCalData.impeller_dia_used) }
-          : {}),
-        min_flow: pumpDetailCalData.min_flow_point.point_flow
-          .toFixed(2)
-          .toString(),
-        min_head: pumpDetailCalData.min_flow_point.point_head
-          .toFixed(2)
-          .toString(),
-        max_flow: pumpDetailCalData.max_flow_point.point_flow
-          .toFixed(2)
-          .toString(),
-        max_head: pumpDetailCalData.max_flow_point.point_head
-          .toFixed(2)
-          .toString(),
-        bep_flow: pumpDetailCalData.bep_point.point_flow.toFixed(2).toString(),
-        bep_head: pumpDetailCalData.bep_point.point_head.toFixed(2).toString(),
-        shut_off_head: pumpDetailCalData.shut_off_head.toFixed(2).toString(),
-        npshr: pumpDetailCalData.npshr.toFixed(2).toString(),
-        pump_efficiency: pumpDetailCalData.operation_point.eff
-          .toFixed(2)
-          .toString(),
-        hyd_power: pumpDetailCalData.hydraulic_power_kW.toFixed(2).toString(),
-        power_min_flow: pumpDetailCalData.power_min_flow_kW
-          .toFixed(2)
-          .toString(),
-        power_max_flow: pumpDetailCalData.power_max_flow_kW
-          .toFixed(2)
-          .toString(),
-        power_required_cal: pumpDetailCalData.power_required_cal_kW
-          .toFixed(2)
-          .toString(),
-        power_bep_flow: pumpDetailCalData.power_bep_kW.toFixed(2).toString(),
-        pump_efficiency_unit: pumpDetailCalData.units.unit_eff.toString(),
-        shut_off_head_unit: pumpDetailCalData.units.unit_head.toString(),
-        // Only set when the pump's own suction/discharge pipe ID is filled in —
-        // otherwise leave whatever's already in the field alone.
-        ...(pumpDetailCalData.suction_velo_m_s != null
-          ? {
-              suction_velo: pumpDetailCalData.suction_velo_m_s.toFixed(2).toString(),
-              suction_velo_unit: "m/s",
-            }
-          : {}),
-        ...(pumpDetailCalData.discharge_velo_m_s != null
-          ? {
-              discharge_velo: pumpDetailCalData.discharge_velo_m_s.toFixed(2).toString(),
-              discharge_velo_unit: "m/s",
-            }
-          : {}),
-      });
-    }
-  }, [pumpDetailCalData]);
+  const flowUnits = units("unit_flow", ["m3/h"]);
+  const headUnits = units("unit_head", ["m"]);
+  const sizeUnits = units("unit_size", ["mm"]);
+  const lenUnits = units("unit_size", ["m"]);
 
   return (
-    <Tabs
-      value={stepName}
-      onValueChange={setStepName}
-      className="container mx-auto p-4 items-center"
+    <EditPage
+      form={form}
+      isNew={!isEdit}
+      title={title}
+      subtitle={subtitle}
+      listPath={isEdit ? "/pump/pump_detail" : "/pump/total_pump"}
+      listSearch={isEdit ? { id: editId! } : undefined}
+      listLabel={isEdit ? v.pump_code_name || "pump" : "Total Pumps"}
+      loaders={loaders}
+      labels={LABELS}
+      saving={createMutation.isPending || updateMutation.isPending || uploadMutation.isPending}
+      saveLabel={isEdit ? "Save pump" : "Add pump"}
+      meta={isEdit ? lastUpdated(pump?.updated_by, pump?.updated_at) : undefined}
+      onSave={onSave}
+      afterSaveTo={(res: any) =>
+        res?.pump_id ? { to: "/pump/pump_detail", search: { id: String(res.pump_id) } } : { to: "/pump/total_pump" }
+      }
+      headerActions={
+        isEdit ? (
+          <Button asChild variant="outline" className="h-11 gap-2 bg-card xl:h-9">
+            <Link to="/pump/pump_detail" search={{ id: editId! }}>
+              <Eye className="h-4 w-4" /> View pump
+            </Link>
+          </Button>
+        ) : undefined
+      }
+      nav={<ReportSectionNav sections={SECTIONS} />}
+      plain
     >
-      <div className="flex items-center ">
-        <TabsList className="w-full h-auto flex justify-between bg-white ">
-          <TabsTrigger
-            value="1"
-            className={`rounded-full ${step["1"] && "bg-primary text-white"} hover:bg-gray-200`}
-          >
-            {step["1"] ? <Check className="w-[12px] h-[20px]" /> : "1"}
-          </TabsTrigger>
-          <hr
-            className={`border-[1px] w-[20%] ${step["1"] ? "border-primary" : "border-neutral-300"}`}
+      {/* 1 · Customer & installation */}
+      <Card id="pe-customer">
+        <FormSection
+          first
+          number={1}
+          title="Customer & installation"
+          description="Who owns the pump and where it is installed."
+          control={c}
+          fields={["company_code", "tag_no"]}
+          required={["company_code", "tag_no"]}
+        >
+          <Chosen
+            form={form}
+            name="company_code"
+            label="Customer"
+            required
+            title={v.company_name_en || v.company_code}
+            sub={[v.company_code, v.company_name_th, v.province, v.sales_area].filter(Boolean).join(" · ")}
+            empty="No customer picked yet"
+            picker={
+              <CataloguePicker
+                title="Find customer"
+                description="Search by customer code or name."
+                items={(companyQuery.data ?? []) as CompaniesResponse[]}
+                getKey={(d) => d.customer_code ?? String(d.company_id)}
+                getTitle={(d) => d.company_name_en || d.customer_code || ""}
+                getSub={(d) => [d.customer_code, d.company_name_th, d.province].filter(Boolean).join(" · ")}
+                selected={v.company_code}
+                onPick={pickCompany}
+              />
+            }
           />
-          <TabsTrigger
-            value="2"
-            className={`rounded-full ${step["2"] && "bg-primary text-white"} hover:bg-gray-200`}
-          >
-            {step["2"] ? <Check className="w-[12px] h-[20px]" /> : "2"}
-          </TabsTrigger>
-          <hr
-            className={`border-[1px] w-[20%] ${step["2"] ? "border-primary" : "border-neutral-300"}`}
-          />
-          <TabsTrigger
-            value="3"
-            className={`rounded-full ${step["3"] && "bg-primary text-white"} hover:bg-gray-200`}
-          >
-            {step["3"] ? <Check className="w-[12px] h-[20px]" /> : "3"}
-          </TabsTrigger>
-          <hr
-            className={`border-[1px] w-[20%] ${step["3"] ? "border-primary" : "border-neutral-300"}`}
-          />
-          <TabsTrigger
-            value="4"
-            className={`rounded-full ${step["4"] && "bg-primary text-white"} hover:bg-gray-200`}
-          >
-            {step["4"] ? <Check className="w-[12px] h-[20px]" /> : "4"}
-          </TabsTrigger>
-          <hr
-            className={`border-[1px] w-[20%] ${step["4"] ? "border-primary" : "border-neutral-300"}`}
-          />
-          <TabsTrigger
-            value="5"
-            className={`rounded-full ${step["5"] && "bg-primary text-white"} hover:bg-gray-200`}
-          >
-            {step["5"] ? <Check className="w-[12px] h-[20px]" /> : "5"}
-          </TabsTrigger>
-        </TabsList>
-      </div>
-      <FormLoader items={[{ label: "Pump data", query: existingPumpDataQuery }, { label: "Media list", query: mediaDataQuery }, { label: "Pump detail list", query: pumpDetailLOVResponseQuery }, { label: "Material list", query: pumpMatLOVResponseQuery }, { label: "Shaft seal list", query: pumpShaftSealLOVResponseQuery }, { label: "Motor list", query: pumpMotorLOVResponseQuery }, { label: "Pump LOV list", query: pumpLOVResponseQuery }, { label: "Unit list", query: pumpUnitLOVResponseQuery }]} sections={3} rows={6}>
-      <Card className="w-full mt-5">
-        <CardContent>
-          {/* Pump Details */}
-          <TabsContent
-            value="1"
-            className="container flex-auto space-x-2 space-y-3 py-3"
-          >
-            <Form {...formPumpGeneralDetail}>
-              <form>
-                <h2 className="w-full text-2xl font-bold flex items-center justify-center">
-                  Pumps Details
-                </h2>
-                <div className="flex flex-col">
-                  {/* Pump Image */}
-                  <div className="text-foreground dark:text-foreground grow flex-1">
-                    <FormBox
-                      field="Pump Image"
-                      description="Upload a real photo of this pump (optional)."
-                    >
-                      <div className="space-y-2">
-                        {(pumpImagePreview || existingPumpData?.pump_image) && (
-                          <img
-                            src={
-                              pumpImagePreview ||
-                              existingPumpData?.pump_image
-                            }
-                            alt="Pump"
-                            className="max-h-48 rounded-md border object-contain"
-                          />
-                        )}
-                        <Input
-                          type="file"
-                          accept="image/*"
-                          onChange={(e) => {
-                            const file = e.target.files?.[0] ?? null;
-                            setPumpImageFile(file);
-                            setPumpImagePreview(
-                              file ? URL.createObjectURL(file) : null,
-                            );
-                          }}
-                        />
-                      </div>
-                    </FormBox>
-                  </div>
-                  {/* General Detail */}
-                  <div className="text-foreground dark:text-foreground grow flex-1">
-                    <FormBox field="Pump General Detail">
-                      <div className="space-y-2">
-                        <FormField
-                          control={formPumpGeneralDetail.control}
-                          name="company_code"
-                          render={({ field }) => (
-                            <FormItem>
-                              <div className="w-full flex sm:flex-row flex-col gap-4 sm:gap-0 sm:items-center">
-                                <FormLabel className="w-32 lg:w-44">
-                                  Company Code
-                                </FormLabel>
-                                <div className="w-full flex gap-2">
-                                  <FormControl>
-                                    <Input
-                                      placeholder="Company Code"
-                                      {...field}
-                                      readOnly
-                                    />
-                                  </FormControl>
-                                  <Sheet>
-                                    <SheetTrigger asChild>
-                                      <Button
-                                        type="button"
-                                        className="w-32 gap-1"
-                                      >
-                                        <Search className="h-3.5 w-3.5" />
-                                        Find
-                                      </Button>
-                                    </SheetTrigger>
-                                    <SheetContent>
-                                      <SheetHeader>
-                                        <SheetTitle>User Company</SheetTitle>
-                                        <SheetDescription>
-                                          Please enter customer code here
-                                        </SheetDescription>
-                                      </SheetHeader>
-                                      <div className="gap-4 pt-8">
-                                        <div className="flex flex-col items-start gap-4">
-                                          <Label
-                                            htmlFor="name"
-                                            className="text-right"
-                                          >
-                                            Code
-                                          </Label>
-                                          <Input
-                                            id="input_company_code"
-                                            className="w-full"
-                                          />
-                                        </div>
-                                        {companyData?.customer_code && (
-                                          <div className="gap-4 pt-8">
-                                            <SheetHeader>
-                                              <SheetDescription className="text-center">
-                                                ** Please check the information
-                                                below **
-                                              </SheetDescription>
-                                            </SheetHeader>
-                                            <div className="flex flex-col gap-4 pt-4 items-start">
-                                              <Label
-                                                htmlFor="name"
-                                                className="text-right"
-                                              >
-                                                Name
-                                              </Label>
-                                              <Input
-                                                id="address"
-                                                value={
-                                                  companyData.company_name_en
-                                                }
-                                                className="col-span-3 text-wrap h-4rem"
-                                                readOnly
-                                              />
-                                              <Input
-                                                id="address"
-                                                value={
-                                                  companyData.company_name_th
-                                                }
-                                                className="col-span-3"
-                                                readOnly
-                                              />
-                                              <Label
-                                                htmlFor="address"
-                                                className="text-right pt-2"
-                                              >
-                                                Address
-                                              </Label>
-                                              <Input
-                                                id="address"
-                                                value={companyData.address_en}
-                                                className="col-span-3"
-                                                readOnly
-                                              />
-                                              <Input
-                                                id="address"
-                                                value={companyData.address_th}
-                                                className="col-span-3"
-                                                readOnly
-                                              />
-                                              <Label
-                                                htmlFor="province"
-                                                className="text-right pt-2"
-                                              >
-                                                Province
-                                              </Label>
-                                              <Input
-                                                id="province"
-                                                value={companyData.province}
-                                                className="col-span-3"
-                                                readOnly
-                                              />
-                                              <Label
-                                                htmlFor="sales_area"
-                                                className="text-right pt-2"
-                                              >
-                                                Sales Area
-                                              </Label>
-                                              <Input
-                                                id="sales_area"
-                                                value={companyData.sales_area}
-                                                className="col-span-3"
-                                                readOnly
-                                              />
-                                            </div>
-                                          </div>
-                                        )}
-                                      </div>
-                                      <SheetFooter className="pt-8">
-                                        {companyData &&
-                                          companyData.customer_code && (
-                                            <SheetClose asChild>
-                                              <Button
-                                                className="bg-green-500 hover:bg-green-600 w-full"
-                                                type="button"
-                                                onClick={() => {
-                                                  handleResetCompanyDetailLOV(
-                                                    companyData,
-                                                  );
-                                                }}
-                                              >
-                                                <PlusCircle className="mr-2 h-3.5 w-3.5" />
-                                                Add
-                                              </Button>
-                                            </SheetClose>
-                                          )}
-                                        <Button
-                                          type="button"
-                                          onClick={() => {
-                                            const input =
-                                              document.getElementById(
-                                                "input_company_code",
-                                              ) as HTMLInputElement;
-                                            setCompanyCode(input?.value);
-                                          }}
-                                        >
-                                          Find
-                                        </Button>
-                                        <SheetClose asChild>
-                                          <Button
-                                            type="button"
-                                            variant={"destructive"}
-                                          >
-                                            Close
-                                          </Button>
-                                        </SheetClose>
-                                      </SheetFooter>
-                                    </SheetContent>
-                                  </Sheet>
-                                </div>
-                              </div>
-
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                        <FormField
-                          control={formPumpGeneralDetail.control}
-                          name="customer_industry_group"
-                          render={({ field }) => (
-                            <FormItem>
-                              <div className="w-full flex sm:flex-row flex-col gap-4 sm:gap-0 sm:items-center">
-                                <FormLabel className="w-32 lg:w-44">
-                                  Industry Group
-                                </FormLabel>
-                                <FormControl className="w-full">
-                                  <Input
-                                    placeholder="Industry Group"
-                                    {...field}
-                                    readOnly
-                                  />
-                                </FormControl>
-                              </div>
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                        <FormField
-                          control={formPumpGeneralDetail.control}
-                          name="company_name_en"
-                          render={({ field }) => (
-                            <FormItem>
-                              <div className="w-full flex sm:flex-row flex-col gap-4 sm:gap-0 sm:items-center">
-                                <FormLabel className="w-32 lg:w-44">
-                                  Company Name (EN)
-                                </FormLabel>
-                                <FormControl className="w-full">
-                                  <Input
-                                    placeholder="Company Name (EN)"
-                                    {...field}
-                                    readOnly
-                                  />
-                                </FormControl>
-                              </div>
-
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                        <FormField
-                          control={formPumpGeneralDetail.control}
-                          name="company_name_th"
-                          render={({ field }) => (
-                            <FormItem>
-                              <div className="w-full flex sm:flex-row flex-col gap-4 sm:gap-0 sm:items-center">
-                                <FormLabel className="w-32 lg:w-44">
-                                  Company Name (TH)
-                                </FormLabel>
-                                <FormControl className="w-full">
-                                  <Input
-                                    placeholder="Company Name (TH)"
-                                    {...field}
-                                    readOnly
-                                  />
-                                </FormControl>
-                              </div>
-
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                        <FormField
-                          control={formPumpGeneralDetail.control}
-                          name="address_en"
-                          render={({ field }) => (
-                            <FormItem>
-                              <div className="w-full flex sm:flex-row flex-col gap-4 sm:gap-0 sm:items-center">
-                                <FormLabel className="w-32 lg:w-44">
-                                  Address (EN)
-                                </FormLabel>
-                                <FormControl className="w-full">
-                                  <Input
-                                    placeholder="Address (EN)"
-                                    {...field}
-                                    readOnly
-                                  />
-                                </FormControl>
-                              </div>
-
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                        <FormField
-                          control={formPumpGeneralDetail.control}
-                          name="address_th"
-                          render={({ field }) => (
-                            <FormItem>
-                              <div className="w-full flex sm:flex-row flex-col gap-4 sm:gap-0 sm:items-center">
-                                <FormLabel className="w-32 lg:w-44">
-                                  Address (TH)
-                                </FormLabel>
-                                <FormControl className="w-full">
-                                  <Input
-                                    placeholder="Address (TH)"
-                                    {...field}
-                                    readOnly
-                                  />
-                                </FormControl>
-                              </div>
-
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                        <FormField
-                          control={formPumpGeneralDetail.control}
-                          name="map"
-                          render={({ field }) => (
-                            <FormItem>
-                              <div className="w-full flex sm:flex-row flex-col gap-4 sm:gap-0 sm:items-center">
-                                <FormLabel className="w-32 lg:w-44">
-                                  Map
-                                </FormLabel>
-                                <FormControl className="w-full">
-                                  <Input
-                                    placeholder="Map"
-                                    {...field}
-                                    readOnly
-                                  />
-                                </FormControl>
-                              </div>
-
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                        <FormField
-                          control={formPumpGeneralDetail.control}
-                          name="province"
-                          render={({ field }) => (
-                            <FormItem>
-                              <div className="w-full flex sm:flex-row flex-col gap-4 sm:gap-0 sm:items-center">
-                                <FormLabel className="w-32 lg:w-44">
-                                  Province
-                                </FormLabel>
-                                <FormControl className="w-full">
-                                  <Input
-                                    placeholder="Province"
-                                    {...field}
-                                    readOnly
-                                  />
-                                </FormControl>
-                              </div>
-
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                        <FormField
-                          control={formPumpGeneralDetail.control}
-                          name="sales_area"
-                          render={({ field }) => (
-                            <FormItem>
-                              <div className="w-full flex sm:flex-row flex-col gap-4 sm:gap-0 sm:items-center">
-                                <FormLabel className="w-32 lg:w-44">
-                                  Sale Area
-                                </FormLabel>
-                                <FormControl className="w-full">
-                                  <Input
-                                    placeholder="Sale Area"
-                                    {...field}
-                                    readOnly
-                                  />
-                                </FormControl>
-                              </div>
-
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                        <FormField
-                          control={formPumpGeneralDetail.control}
-                          name="doc_customer"
-                          render={({ field }) => (
-                            <FormItem>
-                              <div className="w-full flex sm:flex-row flex-col gap-4 sm:gap-0 sm:items-center">
-                                <FormLabel className="w-32 lg:w-44">
-                                  Document
-                                </FormLabel>
-                                <FormControl className="w-full">
-                                  <Input placeholder="Document" {...field} />
-                                </FormControl>
-                              </div>
-
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                        <FormField
-                          control={formPumpGeneralDetail.control}
-                          name="doc_no"
-                          render={({ field }) => (
-                            <FormItem>
-                              <div className="flex items-center ">
-                                <FormLabel className="w-32 lg:w-44">
-                                  Document No.
-                                </FormLabel>
-                                <FormControl className="w-full">
-                                  <Input
-                                    placeholder="Document No."
-                                    {...field}
-                                  />
-                                </FormControl>
-                              </div>
-
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                        <FormField
-                          control={formPumpGeneralDetail.control}
-                          name="doc_date"
-                          render={({ field }) => (
-                            <FormItem>
-                              <div className="flex items-center ">
-                                <FormLabel className="w-32 lg:w-44 ">
-                                  Document Date
-                                </FormLabel>
-                                <FormControl className="w-full">
-                                  <Input
-                                    placeholder="Document Date"
-                                    {...field}
-                                  />
-                                </FormControl>
-                              </div>
-
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                        <FormField
-                          control={formPumpGeneralDetail.control}
-                          name="tag_no"
-                          render={({ field }) => (
-                            <FormItem>
-                              <div className="flex items-center ">
-                                <FormLabel className="w-32 lg:w-44 ">
-                                  Tag No.
-                                </FormLabel>
-                                <FormControl className="w-full">
-                                  <Input placeholder="Tag No." {...field} />
-                                </FormControl>
-                              </div>
-
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                        <FormField
-                          control={formPumpGeneralDetail.control}
-                          name="serial_no"
-                          render={({ field }) => (
-                            <FormItem>
-                              <div className="flex items-center">
-                                <FormLabel className="w-32 lg:w-44">
-                                  Serial number
-                                </FormLabel>
-                                <FormControl className="w-full">
-                                  <Input
-                                    placeholder="Serial number"
-                                    {...field}
-                                  />
-                                </FormControl>
-                              </div>
-
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                        <FormField
-                          control={formPumpGeneralDetail.control}
-                          name="pump_code_name"
-                          render={({ field }) => (
-                            <FormItem>
-                              <div className="w-full flex sm:flex-row flex-col gap-4 sm:gap-0 sm:items-center">
-                                <FormLabel className="w-32 lg:w-44">
-                                  Pump Model
-                                </FormLabel>
-                                <div className="w-full flex gap-2">
-                                  <FormControl>
-                                    <Input
-                                      placeholder="Pump Model"
-                                      {...field}
-                                      readOnly
-                                    />
-                                  </FormControl>
-                                  <Sheet>
-                                    <SheetTrigger asChild>
-                                      <Button
-                                        type="button"
-                                        className="w-32 gap-1"
-                                      >
-                                        <Search className="h-3.5 w-3.5" />
-                                        Find
-                                      </Button>
-                                    </SheetTrigger>
-                                    <SheetContent
-                                      side="right"
-                                      className="w-[400px] sm:w-[540px]"
-                                      style={{ zIndex: 1000 }}
-                                    >
-                                      <SheetHeader>
-                                        <SheetTitle>Select a User</SheetTitle>
-                                        <SheetDescription>
-                                          Choose a user from the list below
-                                        </SheetDescription>
-                                      </SheetHeader>
-                                      <div className="py-6">
-                                        <Input
-                                          placeholder="Search model..."
-                                          className="mb-6"
-                                          value={searchKey.pump_lov_search}
-                                          onChange={(e) => {
-                                            const searchValue =
-                                              e.target.value.toLowerCase(); // Ensure case insensitivity
-
-                                            const filterData =
-                                              pumpDetailLOVResponse?.filter(
-                                                (data) =>
-                                                  data.pump_model
-                                                    ?.toLowerCase()
-                                                    .includes(searchValue),
-                                              );
-                                            setSearchKey({
-                                              ...searchKey,
-                                              pump_lov_search: e.target.value,
-                                            });
-
-                                            setPumpDetailLOVData(filterData);
-                                          }}
-                                        />
-                                        <div className="space-y-4 h-[400px] max-h-[400px] overflow-y-auto">
-                                          {searchKey.pump_lov_search === "" ? (
-                                            pumpDetailLOVResponse?.map(
-                                              (data) => (
-                                                <SheetClose
-                                                  key={data.pump_brand}
-                                                  className="p-3 border rounded-md cursor-pointer hover:bg-muted flex flex-col w-full"
-                                                  onClick={() =>
-                                                    handleResetPumpDetailLOV(
-                                                      data,
-                                                    )
-                                                  }
-                                                >
-                                                  <div className="font-medium">
-                                                    {data.pump_code_name}
-                                                  </div>
-                                                  <div className="text-sm text-muted-foreground flex flex-col items-start">
-                                                    <p>
-                                                      Brand : {data.pump_brand}
-                                                    </p>
-                                                    <p>
-                                                      Model : {data.pump_model}
-                                                    </p>
-                                                    <p>
-                                                      Design :{" "}
-                                                      {data.pump_design}
-                                                    </p>
-                                                    <p>
-                                                      Type :{" "}
-                                                      {data.pump_type_name}
-                                                    </p>
-                                                  </div>
-                                                </SheetClose>
-                                              ),
-                                            )
-                                          ) : pumpDetailLOVData &&
-                                            pumpDetailLOVData?.length > 0 ? (
-                                            pumpDetailLOVData.map((data) => (
-                                              <SheetClose
-                                                key={data.pump_brand}
-                                                className="p-3 border rounded-md cursor-pointer hover:bg-muted flex flex-col w-full"
-                                                onClick={() => {
-                                                  setSearchKey({
-                                                    ...searchKey,
-                                                    pump_lov_search: "",
-                                                  });
-                                                  handleResetPumpDetailLOV(
-                                                    data,
-                                                  );
-                                                }}
-                                              >
-                                                <div className="font-medium">
-                                                  {data.pump_model}
-                                                </div>
-                                                <div className="text-sm text-muted-foreground flex flex-col items-start">
-                                                  <p>
-                                                    Brand : {data.pump_brand}
-                                                  </p>
-                                                  <p>
-                                                    Model : {data.pump_model}
-                                                  </p>
-                                                  <p>
-                                                    Design : {data.pump_design}
-                                                  </p>
-                                                  <p>
-                                                    Type : {data.pump_type_name}
-                                                  </p>
-                                                </div>
-                                              </SheetClose>
-                                            ))
-                                          ) : (
-                                            <div className="h-[400px] p-3 border rounded-md flex justify-center items-center">
-                                              <p className="text-sm">
-                                                Pump not found.
-                                              </p>
-                                            </div>
-                                          )}
-                                        </div>
-                                      </div>
-                                      <SheetFooter>
-                                        <SheetClose asChild>
-                                          <Button type="button">Done</Button>
-                                        </SheetClose>
-                                      </SheetFooter>
-                                    </SheetContent>
-                                  </Sheet>
-                                </div>
-                              </div>
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                        <FormField
-                          control={formPumpGeneralDetail.control}
-                          name="pump_brand"
-                          render={({ field }) => (
-                            <FormItem>
-                              <div className="flex items-center">
-                                <FormLabel className="w-32 lg:w-44">
-                                  Brand
-                                </FormLabel>
-                                <FormControl className="w-full">
-                                  <Input
-                                    placeholder="Brand"
-                                    {...field}
-                                    readOnly
-                                  />
-                                </FormControl>
-                              </div>
-
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                        <FormField
-                          control={formPumpGeneralDetail.control}
-                          name="pump_model"
-                          render={({ field }) => (
-                            <FormItem>
-                              <div className="flex items-center">
-                                <FormLabel className="w-32 lg:w-44">
-                                  Model
-                                </FormLabel>
-                                <FormControl className="w-full">
-                                  <Input
-                                    placeholder="Model"
-                                    {...field}
-                                    readOnly
-                                  />
-                                </FormControl>
-                              </div>
-
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                        <FormField
-                          control={formPumpGeneralDetail.control}
-                          name="pump_model_size"
-                          render={({ field }) => (
-                            <FormItem>
-                              <div className="flex items-center">
-                                <FormLabel className="w-32 lg:w-44">
-                                  Model Size
-                                </FormLabel>
-                                <FormControl className="w-full">
-                                  <Input
-                                    placeholder="Model"
-                                    {...field}
-                                    readOnly
-                                  />
-                                </FormControl>
-                              </div>
-
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                        <FormField
-                          control={formPumpGeneralDetail.control}
-                          name="pump_design"
-                          render={({ field }) => (
-                            <FormItem>
-                              <div className="flex items-center">
-                                <FormLabel className="w-32 lg:w-44">
-                                  Design
-                                </FormLabel>
-                                <FormControl className="w-full">
-                                  <Input
-                                    placeholder="Design"
-                                    {...field}
-                                    readOnly
-                                  />
-                                </FormControl>
-                              </div>
-
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                        <FormField
-                          control={formPumpGeneralDetail.control}
-                          name="pump_type_name"
-                          render={({ field }) => (
-                            <FormItem>
-                              <div className="flex items-center">
-                                <FormLabel className="w-32 lg:w-44">
-                                  Type
-                                </FormLabel>
-                                <FormControl className="w-full">
-                                  <Input
-                                    placeholder="Type"
-                                    {...field}
-                                    readOnly
-                                  />
-                                </FormControl>
-                              </div>
-
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                        <FormField
-                          control={formPumpGeneralDetail.control}
-                          name="pump_standard"
-                          render={({ field }) => (
-                            <FormItem>
-                              <div className="flex items-center">
-                                <FormLabel className="w-32 lg:w-44">
-                                  Standard
-                                </FormLabel>
-                                <FormControl className="w-full">
-                                  <Combobox
-                                    items={
-                                      handleLOVDataFilter(
-                                        "pump_standard",
-                                        "pump_data",
-                                      ) || []
-                                    }
-                                    label={
-                                      getFormData("formData1").pump_standard
-                                        ? getFormData("formData1").pump_standard
-                                        : "Select"
-                                    }
-                                    onChange={field.onChange}
-                                  />
-                                </FormControl>
-                              </div>
-
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                        <FormField
-                          control={formPumpGeneralDetail.control}
-                          name="pump_standard_no"
-                          render={({ field }) => (
-                            <FormItem>
-                              <div className="flex items-center">
-                                <FormLabel className="w-32 lg:w-44">
-                                  Standard No.
-                                </FormLabel>
-                                <FormControl className="w-full">
-                                  <Input
-                                    placeholder="Standard No."
-                                    {...field}
-                                  />
-                                </FormControl>
-                              </div>
-
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                        <FormField
-                          control={formPumpGeneralDetail.control}
-                          name="pump_impeller_max_size"
-                          render={({ field }) => (
-                            <FormItem>
-                              <div className="flex items-center">
-                                <FormLabel className="w-32 lg:w-44">
-                                  Impeller Max
-                                </FormLabel>
-                                <FormControl className="w-full">
-                                  <Input
-                                    placeholder="Impeller Max"
-                                    {...field}
-                                  />
-                                </FormControl>
-                              </div>
-
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                        <FormField
-                          control={formPumpGeneralDetail.control}
-                          name="pump_stage"
-                          render={({ field }) => (
-                            <FormItem>
-                              <div className="flex items-center">
-                                <FormLabel className="w-32 lg:w-44">
-                                  Stage
-                                </FormLabel>
-                                <FormControl className="w-full">
-                                  <Input
-                                    placeholder="Stage"
-                                    {...field}
-                                    readOnly
-                                  />
-                                </FormControl>
-                              </div>
-
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                        <FormField
-                          control={formPumpGeneralDetail.control}
-                          name="pump_impeller_type"
-                          render={({ field }) => (
-                            <FormItem>
-                              <div className="flex items-center">
-                                <FormLabel className="w-32 lg:w-44">
-                                  Impeller type
-                                </FormLabel>
-                                <FormControl className="w-full">
-                                  <Input
-                                    placeholder="Impeller type"
-                                    {...field}
-                                    readOnly
-                                  />
-                                </FormControl>
-                              </div>
-
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                        <FormField
-                          control={formPumpGeneralDetail.control}
-                          name="base_plate"
-                          render={({ field }) => (
-                            <FormItem>
-                              <div className="flex items-center">
-                                <FormLabel className="w-32 lg:w-44">
-                                  Base Plate
-                                </FormLabel>
-                                <FormControl className="w-full">
-                                  <Input
-                                    placeholder="Base Plate"
-                                    {...field}
-                                    readOnly
-                                  />
-                                </FormControl>
-                              </div>
-
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                        <FormField
-                          control={formPumpGeneralDetail.control}
-                          name="location"
-                          render={({ field }) => (
-                            <FormItem>
-                              <div className="flex items-center">
-                                <FormLabel className="w-32 lg:w-44">
-                                  Location
-                                </FormLabel>
-                                <FormControl className="w-full">
-                                  <Input placeholder="Location" {...field} />
-                                </FormControl>
-                              </div>
-
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                        <FormField
-                          control={formPumpGeneralDetail.control}
-                          name="pump_status"
-                          render={({ field }) => (
-                            <FormItem>
-                              <div className="flex items-center">
-                                <FormLabel className="w-32 lg:w-44 ">
-                                  Pump Status
-                                </FormLabel>
-                                <FormControl className="w-full">
-                                  <Combobox
-                                    items={
-                                      handleLOVDataFilter(
-                                        "pump_status",
-                                        "pump_data",
-                                      ) || []
-                                    }
-                                    label={
-                                      getFormData("formData1").pump_status
-                                        ? getFormData("formData1").pump_status
-                                        : "Select"
-                                    }
-                                    onChange={field.onChange}
-                                  />
-                                </FormControl>
-                              </div>
-
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                      </div>
-                    </FormBox>
-                  </div>
-                  {/* Pump Application Data */}
-                  <div className="text-foreground dark:text-foreground grow flex-1">
-                    <FormBox field="Pump Application Data">
-                      <div className="space-y-2">
-                        <FormField
-                          control={formPumpGeneralDetail.control}
-                          name="media_name"
-                          render={({ field }) => (
-                            <FormItem>
-                              <div className="flex items-center">
-                                <FormLabel className="w-32 lg:w-44">
-                                  Media
-                                </FormLabel>
-                                <FormControl className="w-full">
-                                  <Combobox
-                                    items={mediaLOVData || []}
-                                    label={
-                                      getFormData("formData1").media
-                                        ? getFormData("formData1").media
-                                        : "Select"
-                                    }
-                                    onChange={(value) => {
-                                      field.onChange(value); // Update form state
-                                      if (value) {
-                                        const selectedMedia = mediaData?.find(
-                                          (item) => item.media_name === value,
-                                        );
-                                        if (selectedMedia) {
-                                          handleResetMediaLOV(selectedMedia);
-                                        }
-                                      }
-                                    }}
-                                  />
-                                </FormControl>
-                              </div>
-
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                        <FormField
-                          control={formPumpGeneralDetail.control}
-                          name="operating_temperature"
-                          render={({ field }) => (
-                            <FormItem>
-                              <div className="flex items-center ">
-                                <FormLabel className="w-32 lg:w-44 ">
-                                  Operation Temperature (°C)
-                                </FormLabel>
-                                <FormControl className="w-full">
-                                  <Input
-                                    placeholder="Max Temperature (°C)"
-                                    readOnly
-                                    {...field}
-                                  />
-                                </FormControl>
-                              </div>
-
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                        <FormField
-                          control={formPumpGeneralDetail.control}
-                          name="media_density_unit"
-                          render={({ field: densityField }) => (
-                            <FormItem>
-                              <div className="w-full flex items-center">
-                                <FormLabel className="w-32 lg:w-44">
-                                  Density
-                                </FormLabel>
-                                <div className="w-full flex gap-2">
-                                  {/* Input for density */}
-                                  <FormField
-                                    control={formPumpGeneralDetail.control}
-                                    name="media_density"
-                                    render={({ field: densityField }) => (
-                                      <FormControl className="w-full">
-                                        <Input
-                                          placeholder="Density"
-                                          {...densityField}
-                                          readOnly
-                                        />
-                                      </FormControl>
-                                    )}
-                                  />
-                                  <FormControl className="md:max-w-[500px]">
-                                    <Combobox
-                                      className="min-w-[86px]"
-                                      items={
-                                        handleLOVDataFilter(
-                                          "unit_density",
-                                          "pump_unit",
-                                        ) || []
-                                      } // Dropdown options
-                                      label={
-                                        formPumpGeneralDetail.getValues(
-                                          "media_density_unit",
-                                        )
-                                          ? formPumpGeneralDetail.getValues(
-                                              "media_density_unit",
-                                            )
-                                          : "Select"
-                                      }
-                                      onChange={(value) => {
-                                        densityField.onChange(value); // Update form state
-                                      }}
-                                    />
-                                  </FormControl>
-                                </div>
-                              </div>
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                        <FormField
-                          control={formPumpGeneralDetail.control}
-                          name="media_viscosity_unit"
-                          render={({ field: viscosityField }) => (
-                            <FormItem>
-                              <div className="w-full flex items-center">
-                                <FormLabel className="w-32 lg:w-44">
-                                  Viscosity
-                                </FormLabel>
-                                <div className="w-full flex gap-2">
-                                  {/* Input for viscosity */}
-                                  <FormField
-                                    control={formPumpGeneralDetail.control}
-                                    name="media_viscosity"
-                                    render={({ field: viscosityField }) => (
-                                      <FormControl className="w-full">
-                                        <Input
-                                          placeholder="Viscosity"
-                                          {...viscosityField}
-                                          defaultValue={
-                                            getFormData("formData1").viscosity
-                                              ? getFormData("formData1")
-                                                  .viscosity
-                                              : ""
-                                          }
-                                          readOnly
-                                        />
-                                      </FormControl>
-                                    )}
-                                  />
-                                  {/* Combobox for viscosity_unit */}
-                                  <FormControl className="md:max-w-[500px]">
-                                    <Combobox
-                                      className="min-w-[86px]"
-                                      items={
-                                        handleLOVDataFilter(
-                                          "unit_viscosity",
-                                          "pump_unit",
-                                        ) || []
-                                      } // Dropdown options
-                                      label={
-                                        formPumpGeneralDetail.getValues(
-                                          "media_viscosity_unit",
-                                        )
-                                          ? formPumpGeneralDetail.getValues(
-                                              "media_viscosity_unit",
-                                            )
-                                          : "Select"
-                                      }
-                                      onChange={(value) => {
-                                        viscosityField.onChange(value); // Update form state
-                                      }}
-                                    />
-                                  </FormControl>
-                                </div>
-                              </div>
-
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                        <FormField
-                          control={formPumpGeneralDetail.control}
-                          name="vapor_pressure_unit"
-                          render={({ field: vaporPressureField }) => (
-                            <FormItem>
-                              <div className="w-full flex items-center">
-                                <FormLabel className="w-32 lg:w-44">
-                                  Vapor Pressure
-                                </FormLabel>
-                                <div className="w-full flex gap-2">
-                                  {/* Input for Vapor Pressure */}
-                                  <FormField
-                                    control={formPumpGeneralDetail.control}
-                                    name="vapor_pressure"
-                                    render={({ field: vaporPressureField }) => (
-                                      <FormControl className="w-full">
-                                        <Input
-                                          placeholder="Vapor Pressure"
-                                          {...vaporPressureField}
-                                          defaultValue={
-                                            getFormData("formData1")
-                                              .vapor_pressure
-                                              ? getFormData("formData1")
-                                                  .vapor_pressure
-                                              : ""
-                                          }
-                                          readOnly
-                                        />
-                                      </FormControl>
-                                    )}
-                                  />
-                                  {/* Combobox for vapor_pressure_unit */}
-                                  <FormControl className="md:max-w-[500px]">
-                                    <Combobox
-                                      className="min-w-[86px]"
-                                      items={
-                                        handleLOVDataFilter(
-                                          "unit_pres",
-                                          "pump_unit",
-                                        ) || []
-                                      } // Dropdown options
-                                      label={
-                                        getFormData("formData1")
-                                          .vapor_pressure_unit
-                                          ? getFormData("formData1")
-                                              .vapor_pressure_unit
-                                          : "Select"
-                                      }
-                                      onChange={(value) => {
-                                        vaporPressureField.onChange(value); // Update form state
-                                      }}
-                                    />
-                                  </FormControl>
-                                </div>
-                              </div>
-
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                        <FormField
-                          control={formPumpGeneralDetail.control}
-                          name="media_concentration_percentage"
-                          render={({ field }) => (
-                            <FormItem>
-                              <div className="flex items-center">
-                                <FormLabel className="w-32 lg:w-44">
-                                  Concentration (%)
-                                </FormLabel>
-                                <FormControl className="w-full">
-                                  <Input
-                                    placeholder="Concentration (%)"
-                                    {...field}
-                                    defaultValue={
-                                      getFormData("formData1")
-                                        .media_concentration_percentage
-                                        ? getFormData("formData1")
-                                            .media_concentration_percentage
-                                        : ""
-                                    }
-                                    readOnly
-                                  />
-                                </FormControl>
-                              </div>
-
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                        <FormField
-                          control={formPumpGeneralDetail.control}
-                          name="solid_type"
-                          render={({ field }) => (
-                            <FormItem>
-                              <div className="flex items-center">
-                                <FormLabel className="w-32 lg:w-44 ">
-                                  Solid Type
-                                </FormLabel>
-                                <FormControl className="w-full">
-                                  <Combobox
-                                    items={
-                                      handleLOVDataFilter(
-                                        "solid_type",
-                                        "pump_data",
-                                      ) || []
-                                    }
-                                    label={
-                                      getFormData("formData1").solid_type
-                                        ? getFormData("formData1").solid_type
-                                        : "Select"
-                                    }
-                                    onChange={field.onChange}
-                                  />
-                                </FormControl>
-                              </div>
-
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                        <FormField
-                          control={formPumpGeneralDetail.control}
-                          name="solid_diameter"
-                          render={({ field }) => (
-                            <FormItem>
-                              <div className="flex items-center">
-                                <FormLabel className="w-32 lg:w-44">
-                                  Solid Diameter
-                                </FormLabel>
-                                <FormControl className="w-full">
-                                  <Input
-                                    placeholder="Solid Diameter"
-                                    {...field}
-                                    defaultValue={
-                                      getFormData("formData1").solid_diameter
-                                        ? getFormData("formData1")
-                                            .solid_diameter
-                                        : ""
-                                    }
-                                  />
-                                </FormControl>
-                              </div>
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                        <FormField
-                          control={formPumpGeneralDetail.control}
-                          name="solid_percentage"
-                          render={({ field }) => (
-                            <FormItem>
-                              <div className="flex items-center">
-                                <FormLabel className="w-32 lg:w-44">
-                                  Solid Percentage
-                                </FormLabel>
-                                <FormControl className="w-full">
-                                  <Input
-                                    placeholder="Solid Percentage"
-                                    {...field}
-                                    defaultValue={
-                                      getFormData("formData1").solid_percentage
-                                        ? getFormData("formData1")
-                                            .solid_percentage
-                                        : ""
-                                    }
-                                  />
-                                </FormControl>
-                              </div>
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                      </div>
-                    </FormBox>
-                  </div>
-                  {/* Pump Technical Data */}
-                  <div className="text-foreground dark:text-foreground grow flex-1">
-                    <FormBox field="Pump Technical Data">
-                      <div className="space-y-2">
-                        <FormField
-                          control={formPumpGeneralDetail.control}
-                          name="design_impeller_dia"
-                          render={({ field }) => (
-                            <FormItem>
-                              <div className="flex items-center ">
-                                <FormLabel className="w-32 lg:w-44 ">
-                                  Impeller Diameter (mm)
-                                </FormLabel>
-                                <FormControl className="w-full">
-                                  <Input
-                                    placeholder="Optional - auto from Flow/Head"
-                                    {...field}
-                                  />
-                                </FormControl>
-                              </div>
-
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                        <FormField
-                          control={formPumpGeneralDetail.control}
-                          name="max_temp"
-                          render={({ field }) => (
-                            <FormItem>
-                              <div className="flex items-center ">
-                                <FormLabel className="w-32 lg:w-44 ">
-                                  Max Temperature (°C)
-                                </FormLabel>
-                                <FormControl className="w-full">
-                                  <Input
-                                    placeholder="Max Temperature (°C)"
-                                    {...field}
-                                  />
-                                </FormControl>
-                              </div>
-
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                        <FormField
-                          control={formPumpGeneralDetail.control}
-                          name="pump_speed_unit"
-                          render={({ field: Field }) => (
-                            <FormItem>
-                              <div className="w-full flex items-center">
-                                <FormLabel className="w-32 lg:w-44">
-                                  Speed
-                                </FormLabel>
-                                <div className="w-full flex gap-2">
-                                  <FormField
-                                    control={formPumpGeneralDetail.control}
-                                    name="pump_speed"
-                                    render={({ field: Field }) => (
-                                      <FormControl className="w-full">
-                                        <Input
-                                          placeholder="Pump"
-                                          {...Field}
-                                          defaultValue={
-                                            getFormData("formData1").pump_speed
-                                              ? getFormData("formData1")
-                                                  .pump_speed
-                                              : ""
-                                          }
-                                        />
-                                      </FormControl>
-                                    )}
-                                  />
-                                  <FormControl className="md:max-w-[500px]">
-                                    <Combobox
-                                      className="min-w-[86px]"
-                                      items={
-                                        handleLOVDataFilter(
-                                          "unit_speed",
-                                          "pump_unit",
-                                        ) || []
-                                      } // Dropdown options
-                                      label={
-                                        getFormData("formData1").pump_speed_unit
-                                          ? getFormData("formData1")
-                                              .pump_speed_unit
-                                          : "Select"
-                                      }
-                                      onChange={(value) => {
-                                        Field.onChange(value); // Update form state
-                                      }}
-                                    />
-                                  </FormControl>
-                                </div>
-                              </div>
-
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                        <FormField
-                          control={formPumpGeneralDetail.control}
-                          name="design_flow_unit"
-                          render={({ field: Field }) => (
-                            <FormItem>
-                              <div className="w-full flex items-center">
-                                <FormLabel className="w-32 lg:w-44">
-                                  Flow
-                                </FormLabel>
-                                <div className="w-full flex gap-2">
-                                  <FormField
-                                    control={formPumpGeneralDetail.control}
-                                    name="design_flow"
-                                    render={({ field: Field }) => (
-                                      <FormControl className="w-full">
-                                        <Input
-                                          placeholder="Flow"
-                                          {...Field}
-                                          defaultValue={
-                                            getFormData("formData1").design_flow
-                                              ? getFormData("formData1")
-                                                  .design_flow
-                                              : ""
-                                          }
-                                        />
-                                      </FormControl>
-                                    )}
-                                  />
-                                  <FormControl className="md:max-w-[500px]">
-                                    <Combobox
-                                      className="min-w-[86px]"
-                                      items={
-                                        handleLOVDataFilter(
-                                          "unit_flow",
-                                          "pump_unit",
-                                        ) || []
-                                      } // Dropdown options
-                                      label={
-                                        getFormData("formData1")
-                                          .design_flow_unit
-                                          ? getFormData("formData1")
-                                              .design_flow_unit
-                                          : "Select"
-                                      }
-                                      onChange={(value) => {
-                                        Field.onChange(value); // Update form state
-                                      }}
-                                    />
-                                  </FormControl>
-                                </div>
-                              </div>
-
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                        <FormField
-                          control={formPumpGeneralDetail.control}
-                          name="design_head_unit"
-                          render={({ field: headField }) => (
-                            <FormItem>
-                              <div className="w-full flex items-center">
-                                <FormLabel className="w-32 lg:w-44">
-                                  Head
-                                </FormLabel>
-                                <div className="w-full flex gap-2">
-                                  {/* Input for design_head */}
-                                  <FormField
-                                    control={formPumpGeneralDetail.control}
-                                    name="design_head"
-                                    render={({ field: headField }) => (
-                                      <FormControl className="w-full">
-                                        <Input
-                                          placeholder="Head"
-                                          {...headField}
-                                          defaultValue={
-                                            getFormData("formData1").design_head
-                                              ? getFormData("formData1")
-                                                  .design_head
-                                              : ""
-                                          }
-                                        />
-                                      </FormControl>
-                                    )}
-                                  />
-                                  {/* Combobox for design_head_unit */}
-                                  <FormControl className="md:max-w-[500px]">
-                                    <Combobox
-                                      className="min-w-[86px]"
-                                      items={
-                                        handleLOVDataFilter(
-                                          "unit_head",
-                                          "pump_unit",
-                                        ) || []
-                                      } // Dropdown options
-                                      label={
-                                        getFormData("formData1")
-                                          .design_head_unit
-                                          ? getFormData("formData1")
-                                              .design_head_unit
-                                          : "Select"
-                                      }
-                                      onChange={(value) => {
-                                        headField.onChange(value); // Update form state
-                                      }}
-                                    />
-                                  </FormControl>
-                                </div>
-                              </div>
-
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-
-                        <Button type="button" onClick={handleCalculateClick}>
-                          Calculate
-                        </Button>
-                        {pumpDetailCalData && (
-                          <>
-                            <HeadFlowGraph
-                              format={pumpDetailCalData?.curve_format}
-                              chartData={
-                                pumpDetailCalData && [
-                                  ...pumpDetailCalData.desire_imp_curve_data,
-                                  ...pumpDetailCalData.efficiency_curve_data,
-                                  pumpDetailCalData.min_flow_point,
-                                  pumpDetailCalData.max_flow_point,
-                                  pumpDetailCalData.operation_point,
-                                  pumpDetailCalData.bep_point,
-                                ]
-                              }
-                              scatter={false}
-                              isLoading={isPending}
-                              isError={isError}
-                            />
-                            <FormBox field="Technical Details : Operating Point">
-                              <div className="space-y-2">
-                                <FormField
-                                  control={formPumpGeneralDetail.control}
-                                  name="pump_efficiency_unit"
-                                  render={({ field: Field }) => (
-                                    <FormItem>
-                                      <div className="w-full flex items-center">
-                                        <FormLabel className="w-32 lg:w-44">
-                                          Efficiency
-                                        </FormLabel>
-                                        <div className="w-full flex gap-2">
-                                          {/* Input for pump_efficiency */}
-                                          <FormField
-                                            control={
-                                              formPumpGeneralDetail.control
-                                            }
-                                            name="pump_efficiency"
-                                            render={({ field: Field }) => (
-                                              <FormControl className="w-full">
-                                                <Input
-                                                  placeholder="Efficiency"
-                                                  {...Field}
-                                                  readOnly
-                                                  defaultValue={
-                                                    getFormData("formData1")
-                                                      .pump_efficiency
-                                                      ? getFormData("formData1")
-                                                          .pump_efficiency
-                                                      : ""
-                                                  }
-                                                />
-                                              </FormControl>
-                                            )}
-                                          />
-                                          {/* Combobox for pump_efficiency_unit */}
-                                          <FormControl className="md:max-w-[500px]">
-                                            <Combobox
-                                              className="min-w-[86px]"
-                                              items={
-                                                handleLOVDataFilter(
-                                                  "unit_efficiency",
-                                                  "pump_unit",
-                                                ) || []
-                                              } // Dropdown options
-                                              label={
-                                                getFormData("formData1")
-                                                  .pump_efficiency_unit
-                                                  ? getFormData("formData1")
-                                                      .pump_efficiency_unit
-                                                  : pumpDetailCalData
-                                                    ? pumpDetailCalData.units
-                                                        .unit_eff
-                                                    : "Select"
-                                              }
-                                              onChange={(value) => {
-                                                Field.onChange(value); // Update form state
-                                              }}
-                                            />
-                                          </FormControl>
-                                        </div>
-                                      </div>
-
-                                      <FormMessage />
-                                    </FormItem>
-                                  )}
-                                />
-                                <FormField
-                                  control={formPumpGeneralDetail.control}
-                                  name="shut_off_head_unit"
-                                  render={({ field: Field }) => (
-                                    <FormItem>
-                                      <div className="w-full flex items-center">
-                                        <FormLabel className="w-32 lg:w-44">
-                                          Shut Off Head
-                                        </FormLabel>
-                                        <div className="w-full flex gap-2">
-                                          {/* Input for pump_speed */}
-                                          <FormField
-                                            control={
-                                              formPumpGeneralDetail.control
-                                            }
-                                            name="shut_off_head"
-                                            render={({ field: Field }) => (
-                                              <FormControl className="w-full">
-                                                <Input
-                                                  placeholder="Shut off head"
-                                                  {...Field}
-                                                  readOnly
-                                                  defaultValue={
-                                                    getFormData("formData1")
-                                                      .shut_off_head
-                                                      ? getFormData("formData1")
-                                                          .shut_off_head
-                                                      : ""
-                                                  }
-                                                />
-                                              </FormControl>
-                                            )}
-                                          />
-                                          {/* Combobox for pump_speed_unit */}
-                                          <FormControl className="md:max-w-[500px]">
-                                            <Combobox
-                                              className="min-w-[86px]"
-                                              items={
-                                                handleLOVDataFilter(
-                                                  "unit_head",
-                                                  "pump_unit",
-                                                ) || []
-                                              } // Dropdown options
-                                              label={
-                                                getFormData("formData1")
-                                                  .shut_off_head_unit
-                                                  ? getFormData("formData1")
-                                                      .shut_off_head_unit
-                                                  : pumpDetailCalData
-                                                    ? pumpDetailCalData.units
-                                                        .unit_head
-                                                    : "Select"
-                                              }
-                                              onChange={(value) => {
-                                                Field.onChange(value); // Update form state
-                                              }}
-                                            />
-                                          </FormControl>
-                                        </div>
-                                      </div>
-
-                                      <FormMessage />
-                                    </FormItem>
-                                  )}
-                                />
-                                <FormField
-                                  control={formPumpGeneralDetail.control}
-                                  name="npshr_unit"
-                                  render={({ field: npshrField }) => (
-                                    <FormItem>
-                                      <div className="w-full flex items-center">
-                                        <FormLabel className="w-32 lg:w-44">
-                                          NPSHr
-                                        </FormLabel>
-                                        <div className="w-full flex gap-2">
-                                          {/* Input for npshr */}
-                                          <FormField
-                                            control={
-                                              formPumpGeneralDetail.control
-                                            }
-                                            name="npshr"
-                                            render={({ field: npshrField }) => (
-                                              <FormControl className="w-full">
-                                                <Input
-                                                  placeholder="NPSHr"
-                                                  {...npshrField}
-                                                  readOnly
-                                                  defaultValue={
-                                                    getFormData("formData1")
-                                                      .npshr
-                                                      ? getFormData("formData1")
-                                                          .npshr
-                                                      : ""
-                                                  }
-                                                />
-                                              </FormControl>
-                                            )}
-                                          />
-                                          {/* Combobox for npshr_unit */}
-                                          <FormControl className="md:max-w-[500px]">
-                                            <Combobox
-                                              className="min-w-[86px]"
-                                              items={
-                                                handleLOVDataFilter(
-                                                  "unit_npshr",
-                                                  "pump_unit",
-                                                ) || []
-                                              } // Dropdown options
-                                              label={
-                                                getFormData("formData1")
-                                                  .npshr_unit
-                                                  ? getFormData("formData1")
-                                                      .npshr_unit
-                                                  : pumpDetailCalData
-                                                    ? pumpDetailCalData.units
-                                                        .unit_npshr
-                                                    : "Select"
-                                              }
-                                              onChange={(value) => {
-                                                npshrField.onChange(value); // Update form state
-                                              }}
-                                            />
-                                          </FormControl>
-                                        </div>
-                                      </div>
-
-                                      <FormMessage />
-                                    </FormItem>
-                                  )}
-                                />
-                                <FormField
-                                  control={formPumpGeneralDetail.control}
-                                  name="hyd_power_unit"
-                                  render={({ field: Field }) => (
-                                    <FormItem>
-                                      <div className="w-full flex items-center">
-                                        <FormLabel className="w-32 lg:w-44">
-                                          Hydraulic Power
-                                        </FormLabel>
-                                        <div className="w-full flex gap-2">
-                                          {/* Input for pump_speed */}
-                                          <FormField
-                                            control={
-                                              formPumpGeneralDetail.control
-                                            }
-                                            name="hyd_power"
-                                            render={({ field: Field }) => (
-                                              <FormControl className="w-full">
-                                                <Input
-                                                  placeholder="Pump"
-                                                  {...Field}
-                                                  readOnly
-                                                  defaultValue={
-                                                    getFormData("formData1")
-                                                      .hyd_power
-                                                      ? getFormData("formData1")
-                                                          .hyd_power
-                                                      : ""
-                                                  }
-                                                />
-                                              </FormControl>
-                                            )}
-                                          />
-                                          {/* Combobox for pump_speed_unit */}
-                                          <FormControl className="md:max-w-[500px]">
-                                            <Combobox
-                                              className="min-w-[86px]"
-                                              items={
-                                                handleLOVDataFilter(
-                                                  "unit_power",
-                                                  "pump_unit",
-                                                ) || []
-                                              } // Dropdown options
-                                              label={
-                                                getFormData("formData1")
-                                                  .hyd_power_unit
-                                                  ? getFormData("formData1")
-                                                      .hyd_power_unit
-                                                  : pumpDetailCalData
-                                                    ? pumpDetailCalData.units
-                                                        .unit_power
-                                                    : "Select"
-                                              }
-                                              onChange={(value) => {
-                                                Field.onChange(value); // Update form state
-                                              }}
-                                            />
-                                          </FormControl>
-                                        </div>
-                                      </div>
-
-                                      <FormMessage />
-                                    </FormItem>
-                                  )}
-                                />
-                                <FormField
-                                  control={formPumpGeneralDetail.control}
-                                  name="power_required_cal_unit"
-                                  render={({ field: Field }) => (
-                                    <FormItem>
-                                      <div className="w-full flex items-center">
-                                        <FormLabel className="w-32 lg:w-44">
-                                          Power Required (Cal.)
-                                        </FormLabel>
-                                        <div className="w-full flex gap-2">
-                                          {/* Input for pump_speed */}
-                                          <FormField
-                                            control={
-                                              formPumpGeneralDetail.control
-                                            }
-                                            name="power_required_cal"
-                                            render={({ field: Field }) => (
-                                              <FormControl className="w-full">
-                                                <Input
-                                                  placeholder="Power Required (Cal.)"
-                                                  {...Field}
-                                                  readOnly
-                                                  defaultValue={
-                                                    getFormData("formData1")
-                                                      .power_required_cal
-                                                      ? getFormData("formData1")
-                                                          .power_required_cal
-                                                      : ""
-                                                  }
-                                                />
-                                              </FormControl>
-                                            )}
-                                          />
-                                          {/* Combobox for pump_speed_unit */}
-                                          <FormControl className="md:max-w-[500px]">
-                                            <Combobox
-                                              className="min-w-[86px]"
-                                              items={
-                                                handleLOVDataFilter(
-                                                  "unit_power",
-                                                  "pump_unit",
-                                                ) || []
-                                              } // Dropdown options
-                                              label={
-                                                getFormData("formData1")
-                                                  .power_required_cal_unit
-                                                  ? getFormData("formData1")
-                                                      .power_required_cal_unit
-                                                  : pumpDetailCalData
-                                                    ? pumpDetailCalData.units
-                                                        .unit_power
-                                                    : "Select"
-                                              }
-                                              onChange={(value) => {
-                                                Field.onChange(value); // Update form state
-                                              }}
-                                            />
-                                          </FormControl>
-                                        </div>
-                                      </div>
-
-                                      <FormMessage />
-                                    </FormItem>
-                                  )}
-                                />
-                              </div>
-                            </FormBox>
-                            <FormBox field="Technical Details : Best Efficiency Point">
-                              <div className="space-y-2">
-                                <FormField
-                                  control={formPumpGeneralDetail.control}
-                                  name="bep_flow_unit"
-                                  render={({ field: Field }) => (
-                                    <FormItem>
-                                      <div className="w-full flex items-center">
-                                        <FormLabel className="w-32 lg:w-44">
-                                          BEP. Flow
-                                        </FormLabel>
-                                        <div className="w-full flex gap-2">
-                                          {/* Input for pump_speed */}
-                                          <FormField
-                                            control={
-                                              formPumpGeneralDetail.control
-                                            }
-                                            name="bep_flow"
-                                            render={({ field: Field }) => (
-                                              <FormControl className="w-full">
-                                                <Input
-                                                  placeholder="BEP. Flow"
-                                                  {...Field}
-                                                  readOnly
-                                                  defaultValue={
-                                                    getFormData("formData1")
-                                                      .bep_flow
-                                                      ? getFormData("formData1")
-                                                          .bep_flow
-                                                      : ""
-                                                  }
-                                                />
-                                              </FormControl>
-                                            )}
-                                          />
-                                          {/* Combobox for pump_speed_unit */}
-                                          <FormControl className="md:max-w-[500px]">
-                                            <Combobox
-                                              className="min-w-[86px]"
-                                              items={
-                                                handleLOVDataFilter(
-                                                  "unit_flow",
-                                                  "pump_unit",
-                                                ) || []
-                                              } // Dropdown options
-                                              label={
-                                                getFormData("formData1")
-                                                  .bep_flow_unit
-                                                  ? getFormData("formData1")
-                                                      .bep_flow_unit
-                                                  : pumpDetailCalData
-                                                    ? pumpDetailCalData.units
-                                                        .unit_flow
-                                                    : "Select"
-                                              }
-                                              onChange={(value) => {
-                                                Field.onChange(value); // Update form state
-                                              }}
-                                            />
-                                          </FormControl>
-                                        </div>
-                                      </div>
-
-                                      <FormMessage />
-                                    </FormItem>
-                                  )}
-                                />
-                                <FormField
-                                  control={formPumpGeneralDetail.control}
-                                  name="bep_head_unit"
-                                  render={({ field: Field }) => (
-                                    <FormItem>
-                                      <div className="w-full flex items-center">
-                                        <FormLabel className="w-32 lg:w-44">
-                                          BEP Head
-                                        </FormLabel>
-                                        <div className="w-full flex gap-2">
-                                          {/* Input for pump_speed */}
-                                          <FormField
-                                            control={
-                                              formPumpGeneralDetail.control
-                                            }
-                                            name="bep_head"
-                                            render={({ field: Field }) => (
-                                              <FormControl className="w-full">
-                                                <Input
-                                                  placeholder="Pump"
-                                                  {...Field}
-                                                  readOnly
-                                                  defaultValue={
-                                                    getFormData("formData1")
-                                                      .bep_head
-                                                      ? getFormData("formData1")
-                                                          .bep_head
-                                                      : ""
-                                                  }
-                                                />
-                                              </FormControl>
-                                            )}
-                                          />
-                                          <FormControl className="md:max-w-[500px]">
-                                            <Combobox
-                                              className="min-w-[86px]"
-                                              items={
-                                                handleLOVDataFilter(
-                                                  "unit_flow",
-                                                  "pump_unit",
-                                                ) || []
-                                              } // Dropdown options
-                                              label={
-                                                getFormData("formData1")
-                                                  .bep_head_unit
-                                                  ? getFormData("formData1")
-                                                      .bep_head_unit
-                                                  : pumpDetailCalData
-                                                    ? pumpDetailCalData.units
-                                                        .unit_head
-                                                    : "Select"
-                                              }
-                                              onChange={(value) => {
-                                                Field.onChange(value); // Update form state
-                                              }}
-                                            />
-                                          </FormControl>
-                                        </div>
-                                      </div>
-                                      <FormField
-                                        control={formPumpGeneralDetail.control}
-                                        name="power_bep_flow_unit"
-                                        render={({ field: Field }) => (
-                                          <FormItem>
-                                            <div className="w-full flex items-center">
-                                              <FormLabel className="w-32 lg:w-44">
-                                                Power BEP Flow
-                                              </FormLabel>
-                                              <div className="w-full flex gap-2">
-                                                {/* Input for pump_speed */}
-                                                <FormField
-                                                  control={
-                                                    formPumpGeneralDetail.control
-                                                  }
-                                                  name="power_bep_flow"
-                                                  render={({
-                                                    field: Field,
-                                                  }) => (
-                                                    <FormControl className="w-full">
-                                                      <Input
-                                                        placeholder="Power BEP Flow"
-                                                        {...Field}
-                                                        readOnly
-                                                        defaultValue={
-                                                          getFormData(
-                                                            "formData1",
-                                                          ).power_bep_flow
-                                                            ? getFormData(
-                                                                "formData1",
-                                                              ).power_bep_flow
-                                                            : ""
-                                                        }
-                                                      />
-                                                    </FormControl>
-                                                  )}
-                                                />
-                                                {/* Combobox for pump_speed_unit */}
-                                                <FormControl className="md:max-w-[500px]">
-                                                  <Combobox
-                                                    className="min-w-[86px]"
-                                                    items={
-                                                      handleLOVDataFilter(
-                                                        "unit_power",
-                                                        "pump_unit",
-                                                      ) || []
-                                                    } // Dropdown options
-                                                    label={
-                                                      getFormData("formData1")
-                                                        .power_bep_flow_unit
-                                                        ? getFormData(
-                                                            "formData1",
-                                                          ).power_bep_flow_unit
-                                                        : pumpDetailCalData
-                                                          ? pumpDetailCalData
-                                                              .units.unit_flow
-                                                          : "Select"
-                                                    }
-                                                    onChange={(value) => {
-                                                      Field.onChange(value); // Update form state
-                                                    }}
-                                                  />
-                                                </FormControl>
-                                              </div>
-                                            </div>
-                                            <FormMessage />
-                                          </FormItem>
-                                        )}
-                                      />
-                                      <FormMessage />
-                                    </FormItem>
-                                  )}
-                                />
-                              </div>
-                            </FormBox>
-                            <FormBox field="Technical Details : Min Flow Point">
-                              <div className="space-y-2">
-                                <FormField
-                                  control={formPumpGeneralDetail.control}
-                                  name="min_flow_unit"
-                                  render={({ field: Field }) => (
-                                    <FormItem>
-                                      <div className="w-full flex items-center">
-                                        <FormLabel className="w-32 lg:w-44">
-                                          Min Flow
-                                        </FormLabel>
-                                        <div className="w-full flex gap-2">
-                                          <FormField
-                                            control={
-                                              formPumpGeneralDetail.control
-                                            }
-                                            name="min_flow"
-                                            render={({ field: Field }) => (
-                                              <FormControl className="w-full">
-                                                <Input
-                                                  placeholder="Min Flow"
-                                                  {...Field}
-                                                  readOnly
-                                                  defaultValue={
-                                                    getFormData("formData1")
-                                                      .min_flow
-                                                      ? getFormData("formData1")
-                                                          .min_flow
-                                                      : ""
-                                                  }
-                                                />
-                                              </FormControl>
-                                            )}
-                                          />
-                                          <FormControl className="md:max-w-[500px]">
-                                            <Combobox
-                                              className="min-w-[86px]"
-                                              items={
-                                                handleLOVDataFilter(
-                                                  "unit_flow",
-                                                  "pump_unit",
-                                                ) || []
-                                              } // Dropdown options
-                                              label={
-                                                getFormData("formData1")
-                                                  .min_flow_unit
-                                                  ? getFormData("formData1")
-                                                      .min_flow_unit
-                                                  : pumpDetailCalData
-                                                    ? pumpDetailCalData.units
-                                                        .unit_flow
-                                                    : "Select"
-                                              }
-                                              onChange={(value) => {
-                                                Field.onChange(value); // Update form state
-                                              }}
-                                            />
-                                          </FormControl>
-                                        </div>
-                                      </div>
-
-                                      <FormMessage />
-                                    </FormItem>
-                                  )}
-                                />
-                                <FormField
-                                  control={formPumpGeneralDetail.control}
-                                  name="min_head_unit"
-                                  render={({ field: Field }) => (
-                                    <FormItem>
-                                      <div className="w-full flex items-center">
-                                        <FormLabel className="w-32 lg:w-44">
-                                          Min Head
-                                        </FormLabel>
-                                        <div className="w-full flex gap-2">
-                                          <FormField
-                                            control={
-                                              formPumpGeneralDetail.control
-                                            }
-                                            name="min_head"
-                                            render={({ field: Field }) => (
-                                              <FormControl className="w-full">
-                                                <Input
-                                                  placeholder="Min Head"
-                                                  {...Field}
-                                                  readOnly
-                                                  defaultValue={
-                                                    getFormData("formData1")
-                                                      .min_head
-                                                      ? getFormData("formData1")
-                                                          .min_head
-                                                      : ""
-                                                  }
-                                                />
-                                              </FormControl>
-                                            )}
-                                          />
-                                          <FormControl className="md:max-w-[500px]">
-                                            <Combobox
-                                              className="min-w-[86px]"
-                                              items={
-                                                handleLOVDataFilter(
-                                                  "unit_head",
-                                                  "pump_unit",
-                                                ) || []
-                                              } // Dropdown options
-                                              label={
-                                                getFormData("formData1")
-                                                  .min_head_unit
-                                                  ? getFormData("formData1")
-                                                      .min_head_unit
-                                                  : pumpDetailCalData
-                                                    ? pumpDetailCalData.units
-                                                        .unit_head
-                                                    : "Select"
-                                              }
-                                              onChange={(value) => {
-                                                Field.onChange(value); // Update form state
-                                              }}
-                                            />
-                                          </FormControl>
-                                        </div>
-                                      </div>
-
-                                      <FormMessage />
-                                    </FormItem>
-                                  )}
-                                />
-                                <FormField
-                                  control={formPumpGeneralDetail.control}
-                                  name="power_min_flow_unit"
-                                  render={({ field: Field }) => (
-                                    <FormItem>
-                                      <div className="w-full flex items-center">
-                                        <FormLabel className="w-32 lg:w-44">
-                                          Power Min Flow
-                                        </FormLabel>
-                                        <div className="w-full flex gap-2">
-                                          {/* Input for pump_speed */}
-                                          <FormField
-                                            control={
-                                              formPumpGeneralDetail.control
-                                            }
-                                            name="power_min_flow"
-                                            render={({ field: Field }) => (
-                                              <FormControl className="w-full">
-                                                <Input
-                                                  placeholder="Pump"
-                                                  {...Field}
-                                                  readOnly
-                                                  defaultValue={
-                                                    getFormData("formData1")
-                                                      .power_min_flow
-                                                      ? getFormData("formData1")
-                                                          .power_min_flow
-                                                      : ""
-                                                  }
-                                                />
-                                              </FormControl>
-                                            )}
-                                          />
-                                          {/* Combobox for pump_speed_unit */}
-                                          <FormControl className="md:max-w-[500px]">
-                                            <Combobox
-                                              className="min-w-[86px]"
-                                              items={
-                                                handleLOVDataFilter(
-                                                  "unit_power",
-                                                  "pump_unit",
-                                                ) || []
-                                              } // Dropdown options
-                                              label={
-                                                getFormData("formData1")
-                                                  .power_min_flow_unit
-                                                  ? getFormData("formData1")
-                                                      .power_min_flow_unit
-                                                  : pumpDetailCalData
-                                                    ? pumpDetailCalData.units
-                                                        .unit_flow
-                                                    : "Select"
-                                              }
-                                              onChange={(value) => {
-                                                Field.onChange(value); // Update form state
-                                              }}
-                                            />
-                                          </FormControl>
-                                        </div>
-                                      </div>
-
-                                      <FormMessage />
-                                    </FormItem>
-                                  )}
-                                />
-                              </div>
-                            </FormBox>
-                            <FormBox field="Technical Details : Max Flow Point">
-                              <div className="space-y-2">
-                                <FormField
-                                  control={formPumpGeneralDetail.control}
-                                  name="max_flow_unit"
-                                  render={({ field: Field }) => (
-                                    <FormItem>
-                                      <div className="w-full flex items-center">
-                                        <FormLabel className="w-32 lg:w-44">
-                                          Max Flow
-                                        </FormLabel>
-                                        <div className="w-full flex gap-2">
-                                          <FormField
-                                            control={
-                                              formPumpGeneralDetail.control
-                                            }
-                                            name="max_flow"
-                                            render={({ field: Field }) => (
-                                              <FormControl className="w-full">
-                                                <Input
-                                                  placeholder="Max Flow"
-                                                  {...Field}
-                                                  readOnly
-                                                  defaultValue={
-                                                    getFormData("formData1")
-                                                      .max_flow
-                                                      ? getFormData("formData1")
-                                                          .max_flow
-                                                      : ""
-                                                  }
-                                                />
-                                              </FormControl>
-                                            )}
-                                          />
-                                          <FormControl className="md:max-w-[500px]">
-                                            <Combobox
-                                              className="min-w-[86px]"
-                                              items={
-                                                handleLOVDataFilter(
-                                                  "unit_flow",
-                                                  "pump_unit",
-                                                ) || []
-                                              }
-                                              label={
-                                                getFormData("formData1")
-                                                  .max_flow_unit
-                                                  ? getFormData("formData1")
-                                                      .max_flow_unit
-                                                  : pumpDetailCalData
-                                                    ? pumpDetailCalData.units
-                                                        .unit_flow
-                                                    : "Select"
-                                              }
-                                              onChange={(value) => {
-                                                Field.onChange(value); // Update form state
-                                              }}
-                                            />
-                                          </FormControl>
-                                        </div>
-                                      </div>
-                                      <FormMessage />
-                                    </FormItem>
-                                  )}
-                                />
-                                <FormField
-                                  control={formPumpGeneralDetail.control}
-                                  name="max_head_unit"
-                                  render={({ field: Field }) => (
-                                    <FormItem>
-                                      <div className="w-full flex items-center">
-                                        <FormLabel className="w-32 lg:w-44">
-                                          Max Head
-                                        </FormLabel>
-                                        <div className="w-full flex gap-2">
-                                          <FormField
-                                            control={
-                                              formPumpGeneralDetail.control
-                                            }
-                                            name="max_head"
-                                            render={({ field: Field }) => (
-                                              <FormControl className="w-full">
-                                                <Input
-                                                  placeholder="Max Head"
-                                                  {...Field}
-                                                  readOnly
-                                                  defaultValue={
-                                                    getFormData("formData1")
-                                                      .max_head
-                                                      ? getFormData("formData1")
-                                                          .max_head
-                                                      : ""
-                                                  }
-                                                />
-                                              </FormControl>
-                                            )}
-                                          />
-                                          <FormControl className="md:max-w-[500px]">
-                                            <Combobox
-                                              className="min-w-[86px]"
-                                              items={
-                                                handleLOVDataFilter(
-                                                  "unit_flow",
-                                                  "pump_unit",
-                                                ) || []
-                                              }
-                                              label={
-                                                getFormData("formData1")
-                                                  .max_head_unit
-                                                  ? getFormData("formData1")
-                                                      .max_head_unit
-                                                  : pumpDetailCalData
-                                                    ? pumpDetailCalData.units
-                                                        .unit_head
-                                                    : "Select"
-                                              }
-                                              onChange={(value) => {
-                                                Field.onChange(value); // Update form state
-                                              }}
-                                            />
-                                          </FormControl>
-                                        </div>
-                                      </div>
-
-                                      <FormMessage />
-                                    </FormItem>
-                                  )}
-                                />
-                                <FormField
-                                  control={formPumpGeneralDetail.control}
-                                  name="power_max_flow_unit"
-                                  render={({ field: Field }) => (
-                                    <FormItem>
-                                      <div className="w-full flex items-center">
-                                        <FormLabel className="w-32 lg:w-44">
-                                          Power Max Flow
-                                        </FormLabel>
-                                        <div className="w-full flex gap-2">
-                                          {/* Input for pump_speed */}
-                                          <FormField
-                                            control={
-                                              formPumpGeneralDetail.control
-                                            }
-                                            name="power_max_flow"
-                                            render={({ field: Field }) => (
-                                              <FormControl className="w-full">
-                                                <Input
-                                                  placeholder="Pump"
-                                                  {...Field}
-                                                  readOnly
-                                                  defaultValue={
-                                                    getFormData("formData1")
-                                                      .power_max_flow
-                                                      ? getFormData("formData1")
-                                                          .power_max_flow
-                                                      : ""
-                                                  }
-                                                />
-                                              </FormControl>
-                                            )}
-                                          />
-                                          {/* Combobox for pump_speed_unit */}
-                                          <FormControl className="md:max-w-[500px]">
-                                            <Combobox
-                                              className="min-w-[86px]"
-                                              items={
-                                                handleLOVDataFilter(
-                                                  "unit_power",
-                                                  "pump_unit",
-                                                ) || []
-                                              } // Dropdown options
-                                              label={
-                                                getFormData("formData1")
-                                                  .power_max_flow_unit
-                                                  ? getFormData("formData1")
-                                                      .power_max_flow_unit
-                                                  : pumpDetailCalData
-                                                    ? pumpDetailCalData.units
-                                                        .unit_power
-                                                    : "Select"
-                                              }
-                                              onChange={(value) => {
-                                                Field.onChange(value); // Update form state
-                                              }}
-                                            />
-                                          </FormControl>
-                                        </div>
-                                      </div>
-
-                                      <FormMessage />
-                                    </FormItem>
-                                  )}
-                                />
-                              </div>
-                            </FormBox>
-                          </>
-                        )}
-                      </div>
-                    </FormBox>
-                  </div>
-                  <div className="w-full flex justify-end">
-                    <Button
-                      size="sm"
-                      type="button"
-                      className="gap-1 m-4 w-32"
-                      onClick={() => {
-                        handleNextStep("1", "2", formPumpGeneralDetail);
-                      }}
-                    >
-                      <PlusCircle className="h-3.5 w-3.5" />
-                      <span>Submit</span>
-                    </Button>
-                  </div>
-                </div>
-              </form>
-            </Form>
-          </TabsContent>
-          {/*Material and Impeller Details*/}
-          <TabsContent
-            value="2"
-            className="container flex-auto space-x-2 space-y-3 py-3"
-          >
-            <h2 className="w-full text-2xl font-bold flex items-center justify-center">
-              Material Details
-            </h2>
-            <Form {...formMaterialDetail}>
-              <form>
-                <div className="flex flex-col">
-                  <div className="text-foreground dark:text-foreground grow flex-1">
-                    <FormBox field="Materials details">
-                      <div className="space-y-2">
-                        <FormField
-                          control={formMaterialDetail.control}
-                          name="mat_code_name"
-                          render={({ field }) => (
-                            <FormItem>
-                              <div className="w-full flex sm:flex-row flex-col gap-4 sm:gap-0 sm:items-center">
-                                <FormLabel className="w-32 lg:w-44">
-                                  Select Material Model
-                                </FormLabel>
-                                <div className="w-full flex gap-2">
-                                  <FormControl>
-                                    <Input
-                                      placeholder="Material Model"
-                                      {...field}
-                                      readOnly
-                                    />
-                                  </FormControl>
-                                  <Sheet>
-                                    <SheetTrigger asChild>
-                                      <Button
-                                        type="button"
-                                        className="w-32 gap-1"
-                                      >
-                                        <Search className="h-3.5 w-3.5" />
-                                        Find
-                                      </Button>
-                                    </SheetTrigger>
-                                    <SheetContent
-                                      side="right"
-                                      className="w-[400px] sm:w-[540px]"
-                                      style={{ zIndex: 1000 }}
-                                    >
-                                      <SheetHeader>
-                                        <SheetTitle>Select a User</SheetTitle>
-                                        <SheetDescription>
-                                          Choose a user from the list below
-                                        </SheetDescription>
-                                      </SheetHeader>
-                                      <div className="py-6">
-                                        <Input
-                                          placeholder="Search model..."
-                                          className="mb-6"
-                                          onChange={(e) => {
-                                            const searchValue =
-                                              e.target.value.toLowerCase(); // Ensure case insensitivity
-
-                                            const filterData =
-                                              pumpMatLOVResponse?.filter(
-                                                (data) =>
-                                                  data.casing_mat
-                                                    ?.toLowerCase()
-                                                    .includes(searchValue),
-                                              );
-                                            setSearchKey({
-                                              ...searchKey,
-                                              pump_mat_lov_search:
-                                                e.target.value,
-                                            });
-
-                                            setPumpMatLOVData(filterData);
-                                          }}
-                                        />
-                                        <div className="space-y-4 h-[400px] max-h-[400px] overflow-y-auto">
-                                          {searchKey.pump_mat_lov_search ===
-                                          "" ? (
-                                            pumpMatLOVResponse?.map((data) => (
-                                              <SheetClose
-                                                key={data.mat_lov_id}
-                                                className="p-3 border rounded-md cursor-pointer hover:bg-muted flex flex-col w-full"
-                                                onClick={() => {
-                                                  handleResetMatLOV(data);
-                                                }}
-                                              >
-                                                <div className="font-medium">
-                                                  {data.mat_code_name}
-                                                </div>
-                                                <div className="text-sm text-muted-foreground">
-                                                  Casing : {data.casing_mat}
-                                                </div>
-                                                <div className="text-sm text-muted-foreground">
-                                                  Casing cover :{" "}
-                                                  {data.casing_cover_mat}
-                                                </div>
-                                              </SheetClose>
-                                            ))
-                                          ) : pumpMatLOVData &&
-                                            pumpMatLOVData?.length > 0 ? (
-                                            pumpMatLOVData.map((data) => (
-                                              <SheetClose
-                                                key={data.mat_lov_id}
-                                                className="p-3 border rounded-md cursor-pointer hover:bg-muted flex flex-col w-full"
-                                                onClick={() => {
-                                                  setSearchKey({
-                                                    ...searchKey,
-                                                    pump_mat_lov_search: "",
-                                                  });
-                                                  handleResetMatLOV(data);
-                                                }}
-                                              >
-                                                <div className="font-medium">
-                                                  {data.mat_code_name}
-                                                </div>
-                                                <div className="text-sm text-muted-foreground">
-                                                  Casing : {data.casing_mat}
-                                                </div>
-                                                <div className="text-sm text-muted-foreground">
-                                                  Casing cover :{" "}
-                                                  {data.casing_cover_mat}
-                                                </div>
-                                              </SheetClose>
-                                            ))
-                                          ) : (
-                                            <div className="h-[400px] p-3 border rounded-md flex justify-center items-center">
-                                              <p className="text-sm">
-                                                Pump not found.
-                                              </p>
-                                            </div>
-                                          )}
-                                        </div>
-                                      </div>
-                                      <SheetFooter>
-                                        <SheetClose asChild>
-                                          <Button type="button">Done</Button>
-                                        </SheetClose>
-                                      </SheetFooter>
-                                    </SheetContent>
-                                  </Sheet>
-                                </div>
-                              </div>
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                        <FormField
-                          control={formMaterialDetail.control}
-                          name="casing_mat"
-                          render={({ field }) => (
-                            <FormItem>
-                              <div className="flex items-center ">
-                                <FormLabel className="w-32 lg:w-44 ">
-                                  Casing Material
-                                </FormLabel>
-                                <FormControl className="w-full">
-                                  <Input
-                                    placeholder="Casing Material"
-                                    {...field}
-                                  />
-                                </FormControl>
-                              </div>
-
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                        <FormField
-                          control={formMaterialDetail.control}
-                          name="impeller_mat"
-                          render={({ field }) => (
-                            <FormItem>
-                              <div className="flex items-center ">
-                                <FormLabel className="w-32 lg:w-44 ">
-                                  Impeller Material
-                                </FormLabel>
-                                <FormControl className="w-full">
-                                  <Input
-                                    placeholder="Impeller Material"
-                                    {...field}
-                                  />
-                                </FormControl>
-                              </div>
-
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                        <FormField
-                          control={formMaterialDetail.control}
-                          name="casing_cover_mat"
-                          render={({ field }) => (
-                            <FormItem>
-                              <div className="flex items-center ">
-                                <FormLabel className="w-32 lg:w-44 ">
-                                  Casing Cover Material
-                                </FormLabel>
-                                <FormControl className="w-full">
-                                  <Input
-                                    placeholder="Casing Cover Material"
-                                    {...field}
-                                  />
-                                </FormControl>
-                              </div>
-
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                        <FormField
-                          control={formMaterialDetail.control}
-                          name="liner_mat"
-                          render={({ field }) => (
-                            <FormItem>
-                              <div className="flex items-center ">
-                                <FormLabel className="w-32 lg:w-44 ">
-                                  Pump Lining Material
-                                </FormLabel>
-                                <FormControl className="w-full">
-                                  <Input
-                                    placeholder="Pump Lining Material"
-                                    {...field}
-                                  />
-                                </FormControl>
-                              </div>
-
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                        <FormField
-                          control={formMaterialDetail.control}
-                          name="pump_base_mat"
-                          render={({ field }) => (
-                            <FormItem>
-                              <div className="flex items-center ">
-                                <FormLabel className="w-32 lg:w-44 ">
-                                  Base Material
-                                </FormLabel>
-                                <FormControl className="w-full">
-                                  <Input
-                                    placeholder="Base Material"
-                                    {...field}
-                                  />
-                                </FormControl>
-                              </div>
-
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                        <FormField
-                          control={formMaterialDetail.control}
-                          name="pump_head_mat"
-                          render={({ field }) => (
-                            <FormItem>
-                              <div className="flex items-center ">
-                                <FormLabel className="w-32 lg:w-44 ">
-                                  Head Material
-                                </FormLabel>
-                                <FormControl className="w-full">
-                                  <Input
-                                    placeholder="Head Material"
-                                    {...field}
-                                  />
-                                </FormControl>
-                              </div>
-
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                        <FormField
-                          control={formMaterialDetail.control}
-                          name="pump_head_cover_mat"
-                          render={({ field }) => (
-                            <FormItem>
-                              <div className="flex items-center ">
-                                <FormLabel className="w-32 lg:w-44 ">
-                                  Head Cover Material
-                                </FormLabel>
-                                <FormControl className="w-full">
-                                  <Input
-                                    placeholder="Head Cover Material"
-                                    {...field}
-                                  />
-                                </FormControl>
-                              </div>
-
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                        <FormField
-                          control={formMaterialDetail.control}
-                          name="stage_casing_diffuser_mat"
-                          render={({ field }) => (
-                            <FormItem>
-                              <div className="flex items-center ">
-                                <FormLabel className="w-32 lg:w-44 ">
-                                  Diffuser Material
-                                </FormLabel>
-                                <FormControl className="w-full">
-                                  <Input
-                                    placeholder=" Diffuser Material"
-                                    {...field}
-                                  />
-                                </FormControl>
-                              </div>
-
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                      </div>
-                    </FormBox>
-                  </div>
-                  {/*Impeller Details*/}
-                  <div className="text-foreground dark:text-foreground grow flex-1">
-                    <div className="w-full flex align-center justify-between">
-                      <Button
-                        size="sm"
-                        variant={"outline"}
-                        className="w-32"
-                        onClick={() => handlePreviousStep("2", "1")}
-                      >
-                        Back
-                      </Button>
-                      <Button
-                        size="sm"
-                        className="w-32 gap-2"
-                        onClick={() => {
-                          console.log(formMaterialDetail.getValues());
-                          handleNextStep("2", "3", formMaterialDetail);
-                        }}
-                      >
-                        <PlusCircle className="h-3.5 w-3.5" />
-                        <span>Submit</span>
-                      </Button>
-                    </div>
-                  </div>
-                </div>
-              </form>
-            </Form>
-          </TabsContent>
-          {/* Motor and Coupling Details */}
-          <TabsContent
-            value="3"
-            className="container flex-auto space-x-2 space-y-3 py-3"
-          >
-            <h2 className="w-full text-2xl font-bold flex items-center justify-center">
-              Motor and Coupling Details
-            </h2>
-            <Form {...formMotorAndCouplingDetail}>
-              <form>
-                <div className="flex flex-col">
-                  {/* Motor General Details */}
-                  <div className="text-foreground dark:text-foreground grow flex-1">
-                    <FormBox field="Motor General Details">
-                      <div className="space-y-2">
-                        <FormField
-                          control={formMotorAndCouplingDetail.control}
-                          name="motor_code_name"
-                          render={({ field }) => (
-                            <FormItem>
-                              <div className="w-full flex sm:flex-row flex-col gap-4 sm:gap-0 sm:items-center">
-                                <FormLabel className="w-32 lg:w-44">
-                                  Motor Code Name
-                                </FormLabel>
-                                <div className="w-full flex gap-2">
-                                  <FormControl>
-                                    <Input
-                                      placeholder="Please Select Motor"
-                                      {...field}
-                                      readOnly
-                                      defaultValue={
-                                        getFormData("formData3").motor_code_name
-                                          ? getFormData("formData3")
-                                              .motor_code_name
-                                          : ""
-                                      }
-                                    />
-                                  </FormControl>
-                                  <Sheet>
-                                    <SheetTrigger asChild>
-                                      <Button
-                                        type="button"
-                                        className="w-32 gap-1"
-                                      >
-                                        <Search className="h-3.5 w-3.5" />
-                                        Find
-                                      </Button>
-                                    </SheetTrigger>
-                                    <SheetContent
-                                      side="right"
-                                      className="w-[400px] sm:w-[540px]"
-                                      style={{ zIndex: 1000 }}
-                                    >
-                                      <SheetHeader>
-                                        <SheetTitle>Select Motor</SheetTitle>
-                                        <SheetDescription>
-                                          Choose a motor from the list below
-                                        </SheetDescription>
-                                      </SheetHeader>
-                                      <div className="py-6">
-                                        <Input
-                                          placeholder="Search model..."
-                                          className="mb-6"
-                                          onChange={(e) => {
-                                            const searchValue =
-                                              e.target.value.toLowerCase(); // Ensure case insensitivity
-
-                                            const filterData =
-                                              pumpMotorLOVResponse?.filter(
-                                                (data) =>
-                                                  data.motor_model
-                                                    ?.toLowerCase()
-                                                    .includes(searchValue),
-                                              );
-                                            setSearchKey({
-                                              ...searchKey,
-                                              pump_motor_search: e.target.value,
-                                            });
-
-                                            setPumpMotorLOVData(filterData);
-                                          }}
-                                        />
-                                        <div className="space-y-4 h-[400px] max-h-[400px] overflow-y-auto">
-                                          {searchKey.pump_motor_search ===
-                                          "" ? (
-                                            pumpMotorLOVResponse?.map(
-                                              (data) => (
-                                                <SheetClose
-                                                  key={data.motor_lov_id}
-                                                  className="p-3 border rounded-md cursor-pointer hover:bg-muted flex flex-col w-full"
-                                                  onClick={() => {
-                                                    handleResetMotorLOV(data);
-                                                  }}
-                                                >
-                                                  <div className="font-medium">
-                                                    {data.motor_code_name}
-                                                  </div>
-                                                  <div className="text-sm text-muted-foreground">
-                                                    Model : {data.motor_model}
-                                                  </div>
-                                                  <div className="text-sm text-muted-foreground">
-                                                    Brand : {data.motor_brand}
-                                                  </div>
-                                                  <div className="text-sm text-muted-foreground">
-                                                    Standard :{" "}
-                                                    {data.motor_standard}
-                                                  </div>
-                                                </SheetClose>
-                                              ),
-                                            )
-                                          ) : pumpMotorLOVData &&
-                                            pumpMotorLOVData?.length > 0 ? (
-                                            pumpMotorLOVData.map((data) => (
-                                              <SheetClose
-                                                key={data.motor_lov_id}
-                                                className="p-3 border rounded-md cursor-pointer hover:bg-muted flex flex-col w-full"
-                                                onClick={() => {
-                                                  console.log(data);
-                                                  setSearchKey({
-                                                    ...searchKey,
-                                                    pump_motor_search: "",
-                                                  });
-                                                  handleResetMotorLOV(data);
-                                                }}
-                                              >
-                                                <div className="font-medium">
-                                                  {data.motor_code_name}
-                                                </div>
-                                                <div className="text-sm text-muted-foreground">
-                                                  Model : {data.motor_model}
-                                                </div>
-                                                <div className="text-sm text-muted-foreground">
-                                                  Brand : {data.motor_brand}
-                                                </div>
-                                                <div className="text-sm text-muted-foreground">
-                                                  Standard :{" "}
-                                                  {data.motor_standard}
-                                                </div>
-                                              </SheetClose>
-                                            ))
-                                          ) : (
-                                            <div className="h-[400px] p-3 border rounded-md flex justify-center items-center">
-                                              <p className="text-sm">
-                                                Motor not found.
-                                              </p>
-                                            </div>
-                                          )}
-                                        </div>
-                                      </div>
-                                      <SheetFooter>
-                                        <SheetClose asChild>
-                                          <Button type="button">Done</Button>
-                                        </SheetClose>
-                                      </SheetFooter>
-                                    </SheetContent>
-                                  </Sheet>
-                                </div>
-                              </div>
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                        <FormField
-                          control={formMotorAndCouplingDetail.control}
-                          name="motor_serial_no"
-                          render={({ field }) => (
-                            <FormItem>
-                              <div className="flex items-center">
-                                <FormLabel className="w-32 lg:w-44 ">
-                                  Serial No.
-                                </FormLabel>
-                                <FormControl className="w-full">
-                                  <Input
-                                    placeholder="Serial No."
-                                    {...field}
-                                    defaultValue={
-                                      getFormData("formData3").motor_serial_no
-                                        ? getFormData("formData3")
-                                            .motor_serial_no
-                                        : ""
-                                    }
-                                  />
-                                </FormControl>
-                              </div>
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                        <FormField
-                          control={formMotorAndCouplingDetail.control}
-                          name="motor_model"
-                          render={({ field }) => (
-                            <FormItem>
-                              <div className="flex items-center">
-                                <FormLabel className="w-32 lg:w-44">
-                                  Model
-                                </FormLabel>
-                                <FormControl className="w-full">
-                                  <Input
-                                    placeholder="Model"
-                                    {...field}
-                                    readOnly
-                                    defaultValue={
-                                      getFormData("formData3").motor_model
-                                        ? getFormData("formData3").motor_model
-                                        : ""
-                                    }
-                                  />
-                                </FormControl>
-                              </div>
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                        <FormField
-                          control={formMotorAndCouplingDetail.control}
-                          name="motor_brand"
-                          render={({ field }) => (
-                            <FormItem>
-                              <div className="flex items-center">
-                                <FormLabel className="w-32 lg:w-44">
-                                  Brand
-                                </FormLabel>
-                                <FormControl className="w-full">
-                                  <Input
-                                    placeholder="Brand"
-                                    {...field}
-                                    readOnly
-                                    defaultValue={
-                                      getFormData("formData3").motor_brand
-                                        ? getFormData("formData3").motor_brand
-                                        : ""
-                                    }
-                                  />
-                                </FormControl>
-                              </div>
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                        <FormField
-                          control={formMotorAndCouplingDetail.control}
-                          name="motor_drive"
-                          render={({ field }) => (
-                            <FormItem>
-                              <div className="flex items-center">
-                                <FormLabel className="w-32 lg:w-44 ">
-                                  Drive System
-                                </FormLabel>
-                                <FormControl className="w-full">
-                                  <Input
-                                    placeholder="Drive System"
-                                    {...field}
-                                    readOnly
-                                    defaultValue={
-                                      getFormData("formData3").motor_drive
-                                        ? getFormData("formData3").motor_drive
-                                        : ""
-                                    }
-                                  />
-                                </FormControl>
-                              </div>
-
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                        <FormField
-                          control={formMotorAndCouplingDetail.control}
-                          name="motor_standard"
-                          render={({ field }) => (
-                            <FormItem>
-                              <div className="flex items-center">
-                                <FormLabel className="w-32 lg:w-44 ">
-                                  Motor Standard
-                                </FormLabel>
-                                <FormControl className="w-full">
-                                  <Input
-                                    placeholder="Power Factor"
-                                    {...field}
-                                    readOnly
-                                    defaultValue={
-                                      getFormData("formData3").motor_standard
-                                        ? getFormData("formData3")
-                                            .motor_standard
-                                        : ""
-                                    }
-                                  />
-                                </FormControl>
-                              </div>
-
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                        <FormField
-                          control={formMotorAndCouplingDetail.control}
-                          name="motor_ie"
-                          render={({ field }) => (
-                            <FormItem>
-                              <div className="flex items-center">
-                                <FormLabel className="w-32 lg:w-44 ">
-                                  IE Class
-                                </FormLabel>
-                                <FormControl className="w-full">
-                                  <Input
-                                    placeholder="IE Class"
-                                    {...field}
-                                    readOnly
-                                    defaultValue={
-                                      getFormData("formData3").motor_ie
-                                        ? getFormData("formData3").motor_ie
-                                        : ""
-                                    }
-                                  />
-                                </FormControl>
-                              </div>
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                        <FormField
-                          control={formMotorAndCouplingDetail.control}
-                          name="motor_speed_unit"
-                          render={({ field: Field }) => (
-                            <FormItem>
-                              <div className="w-full flex items-center">
-                                <FormLabel className="w-32 lg:w-44">
-                                  Motor Speed
-                                </FormLabel>
-                                <div className="w-full flex gap-2">
-                                  {/* Input for pump_speed */}
-                                  <FormField
-                                    control={formMotorAndCouplingDetail.control}
-                                    name="motor_speed"
-                                    render={({ field: Field }) => (
-                                      <FormControl className="w-full">
-                                        <Input
-                                          placeholder="Motor Speed"
-                                          {...Field}
-                                          readOnly
-                                          defaultValue={
-                                            getFormData("formData3").motor_speed
-                                              ? getFormData("formData3")
-                                                  .motor_speed
-                                              : ""
-                                          }
-                                        />
-                                      </FormControl>
-                                    )}
-                                  />
-                                  {/* Combobox for pump_speed_unit */}
-                                  <FormControl className="md:max-w-[500px]">
-                                    <Combobox
-                                      className="min-w-[86px]"
-                                      items={
-                                        handleLOVDataFilter(
-                                          "unit_speed",
-                                          "pump_unit",
-                                        ) || []
-                                      } // Dropdown options
-                                      label={
-                                        getFormData("formData3")
-                                          .motor_speed_unit
-                                          ? getFormData("formData3")
-                                              .motor_speed_unit
-                                          : formMotorAndCouplingDetail.getValues(
-                                                "motor_speed_unit",
-                                              )
-                                            ? formMotorAndCouplingDetail.getValues(
-                                                "motor_speed_unit",
-                                              )
-                                            : "Select"
-                                      }
-                                      onChange={(value) => {
-                                        Field.onChange(value); // Update form state
-                                      }}
-                                    />
-                                  </FormControl>
-                                </div>
-                              </div>
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                        <FormField
-                          control={formMotorAndCouplingDetail.control}
-                          name="motor_rated_unit"
-                          render={({ field: motorRateField }) => (
-                            <FormItem>
-                              <div className="w-full flex items-center">
-                                <FormLabel className="w-32 lg:w-44">
-                                  Motor Rated
-                                </FormLabel>
-                                <div className="w-full flex gap-2">
-                                  {/* Input for motor_rate */}
-                                  <FormField
-                                    control={formMotorAndCouplingDetail.control}
-                                    name="motor_rated"
-                                    render={({ field: motorRateField }) => (
-                                      <FormControl className="w-full">
-                                        <Input
-                                          placeholder="Rated Current"
-                                          {...motorRateField}
-                                          readOnly
-                                          defaultValue={
-                                            getFormData("formData3").motor_rated
-                                              ? getFormData("formData3")
-                                                  .motor_rated
-                                              : ""
-                                          }
-                                        />
-                                      </FormControl>
-                                    )}
-                                  />
-
-                                  {/* Combobox for motor_rate_unit */}
-                                  <FormControl className="md:max-w-[500px]">
-                                    <Combobox
-                                      className="min-w-[86px]"
-                                      items={
-                                        handleLOVDataFilter(
-                                          "unit_power",
-                                          "pump_unit",
-                                        ) || []
-                                      } // Dropdown options
-                                      label={
-                                        getFormData("formData3")
-                                          .motor_rated_unit
-                                          ? getFormData("formData3")
-                                              .motor_rated_unit
-                                          : formMotorAndCouplingDetail.getValues(
-                                                "motor_rated_unit",
-                                              )
-                                            ? formMotorAndCouplingDetail.getValues(
-                                                "motor_rated_unit",
-                                              )
-                                            : "Select"
-                                      }
-                                      onChange={(value) => {
-                                        motorRateField.onChange(value); // Update form state
-                                      }}
-                                    />
-                                  </FormControl>
-                                </div>
-                              </div>
-
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                        <FormField
-                          control={formMotorAndCouplingDetail.control}
-                          name="motor_factor"
-                          render={({ field }) => (
-                            <FormItem>
-                              <div className="flex items-center">
-                                <FormLabel className="w-32 lg:w-44 ">
-                                  Power Factor
-                                </FormLabel>
-                                <FormControl className="w-full">
-                                  <Input
-                                    placeholder="Power Factor"
-                                    {...field}
-                                    readOnly
-                                    defaultValue={
-                                      getFormData("formData3").motor_factor
-                                        ? getFormData("formData3").motor_factor
-                                        : ""
-                                    }
-                                  />
-                                </FormControl>
-                              </div>
-
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                        <FormField
-                          control={formMotorAndCouplingDetail.control}
-                          name="motor_connection"
-                          render={({ field }) => (
-                            <FormItem>
-                              <div className="flex items-center">
-                                <FormLabel className="w-32 lg:w-44 ">
-                                  Connection
-                                </FormLabel>
-                                <FormControl className="w-full">
-                                  <Input
-                                    placeholder="Connection"
-                                    {...field}
-                                    readOnly
-                                    defaultValue={
-                                      getFormData("formData3").motor_connection
-                                        ? getFormData("formData3")
-                                            .motor_connection
-                                        : ""
-                                    }
-                                  />
-                                </FormControl>
-                              </div>
-
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                        <FormField
-                          control={formMotorAndCouplingDetail.control}
-                          name="motor_phase"
-                          render={({ field }) => (
-                            <FormItem>
-                              <div className="flex items-center">
-                                <FormLabel className="w-32 lg:w-44 ">
-                                  Motor Phase
-                                </FormLabel>
-                                <FormControl className="w-full">
-                                  <Input
-                                    placeholder="Motor Phase"
-                                    {...field}
-                                    readOnly
-                                    defaultValue={
-                                      getFormData("formData3").motor_phase
-                                        ? getFormData("formData3").motor_phase
-                                        : ""
-                                    }
-                                  />
-                                </FormControl>
-                              </div>
-
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                        <FormField
-                          control={formMotorAndCouplingDetail.control}
-                          name="motor_efficiency_unit"
-                          render={({ field: Field }) => (
-                            <FormItem>
-                              <div className="w-full flex items-center">
-                                <FormLabel className="w-32 lg:w-44">
-                                  Motor Efficiency
-                                </FormLabel>
-                                <div className="w-full flex gap-2">
-                                  {/* Input for pump_speed */}
-                                  <FormField
-                                    control={formMotorAndCouplingDetail.control}
-                                    name="motor_efficiency"
-                                    render={({ field: Field }) => (
-                                      <FormControl className="w-full">
-                                        <Input
-                                          placeholder="Pump"
-                                          {...Field}
-                                          readOnly
-                                          defaultValue={
-                                            getFormData("formData3")
-                                              .motor_efficiency
-                                              ? getFormData("formData3")
-                                                  .motor_efficiency
-                                              : ""
-                                          }
-                                        />
-                                      </FormControl>
-                                    )}
-                                  />
-                                  {/* Combobox for pump_speed_unit */}
-                                  <FormControl className="md:max-w-[500px]">
-                                    <Combobox
-                                      className="min-w-[86px]"
-                                      items={
-                                        handleLOVDataFilter(
-                                          "unit_efficiency",
-                                          "pump_unit",
-                                        ) || []
-                                      } // Dropdown options
-                                      label={
-                                        getFormData("formData3")
-                                          .motor_efficiency_unit
-                                          ? getFormData("formData3")
-                                              .motor_efficiency_unit
-                                          : formMotorAndCouplingDetail.getValues(
-                                                "motor_efficiency_unit",
-                                              )
-                                            ? formMotorAndCouplingDetail.getValues(
-                                                "motor_efficiency_unit",
-                                              )
-                                            : "Select"
-                                      }
-                                      onChange={(value) => {
-                                        Field.onChange(value); // Update form state
-                                      }}
-                                    />
-                                  </FormControl>
-                                </div>
-                              </div>
-
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                        <FormField
-                          control={formMotorAndCouplingDetail.control}
-                          name="motor_rated_current_unit"
-                          render={({ field: Field }) => (
-                            <FormItem>
-                              <div className="w-full flex items-center">
-                                <FormLabel className="w-32 lg:w-44">
-                                  Motor Rated Current
-                                </FormLabel>
-                                <div className="w-full flex gap-2">
-                                  {/* Input for pump_speed */}
-                                  <FormField
-                                    control={formMotorAndCouplingDetail.control}
-                                    name="motor_rated_current"
-                                    render={({ field: Field }) => (
-                                      <FormControl className="w-full">
-                                        <Input
-                                          placeholder="Pump"
-                                          {...Field}
-                                          readOnly
-                                          defaultValue={
-                                            getFormData("formData3")
-                                              .motor_rated_current
-                                              ? getFormData("formData3")
-                                                  .motor_rated_current
-                                              : ""
-                                          }
-                                        />
-                                      </FormControl>
-                                    )}
-                                  />
-                                  {/* Combobox for pump_speed_unit */}
-                                  <FormControl className="md:max-w-[500px]">
-                                    <Combobox
-                                      className="min-w-[86px]"
-                                      items={
-                                        handleLOVDataFilter(
-                                          "unit_power",
-                                          "pump_unit",
-                                        ) || []
-                                      } // Dropdown options
-                                      label={
-                                        getFormData("formData3")
-                                          .motor_rated_current_unit
-                                          ? getFormData("formData3")
-                                              .motor_rated_current_unit
-                                          : formMotorAndCouplingDetail.getValues(
-                                                "motor_rated_current_unit",
-                                              )
-                                            ? formMotorAndCouplingDetail.getValues(
-                                                "motor_rated_current_unit",
-                                              )
-                                            : "Select"
-                                      }
-                                      onChange={(value) => {
-                                        Field.onChange(value); // Update form state
-                                      }}
-                                    />
-                                  </FormControl>
-                                </div>
-                              </div>
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                        <FormField
-                          control={formMotorAndCouplingDetail.control}
-                          name="voltage_unit"
-                          render={({ field: Field }) => (
-                            <FormItem>
-                              <div className="w-full flex items-center">
-                                <FormLabel className="w-32 lg:w-44">
-                                  Motor Voltage
-                                </FormLabel>
-                                <div className="w-full flex gap-2">
-                                  {/* Input for pump_speed */}
-                                  <FormField
-                                    control={formMotorAndCouplingDetail.control}
-                                    name="voltage"
-                                    render={({ field: Field }) => (
-                                      <FormControl className="w-full">
-                                        <Input
-                                          placeholder="Pump"
-                                          {...Field}
-                                          defaultValue={
-                                            getFormData("formData3").voltage
-                                              ? getFormData("formData3").voltage
-                                              : ""
-                                          }
-                                        />
-                                      </FormControl>
-                                    )}
-                                  />
-                                  <FormControl className="md:max-w-[500px]">
-                                    <Combobox
-                                      className="min-w-[86px]"
-                                      items={
-                                        handleLOVDataFilter(
-                                          "unit_power",
-                                          "pump_unit",
-                                        ) || []
-                                      } // Dropdown options
-                                      label={
-                                        getFormData("formData3").voltage_unit
-                                          ? getFormData("formData3")
-                                              .voltage_unit
-                                          : formMotorAndCouplingDetail.getValues(
-                                                "voltage_unit",
-                                              )
-                                            ? formMotorAndCouplingDetail.getValues(
-                                                "voltage_unit",
-                                              )
-                                            : "Select"
-                                      }
-                                      onChange={(value) => {
-                                        Field.onChange(value); // Update form state
-                                      }}
-                                    />
-                                  </FormControl>
-                                </div>
-                              </div>
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                        <FormField
-                          control={formMotorAndCouplingDetail.control}
-                          name="coup_type"
-                          render={({ field }) => (
-                            <FormItem>
-                              <div className="flex items-center">
-                                <FormLabel className="w-32 lg:w-44 ">
-                                  Coupling Type
-                                </FormLabel>
-                                <FormControl className="w-full">
-                                  <Combobox
-                                    items={
-                                      handleLOVDataFilter(
-                                        "coup_type",
-                                        "pump_data",
-                                      ) || []
-                                    }
-                                    label={
-                                      getFormData("formData1").coup_type
-                                        ? getFormData("formData1").coup_type
-                                        : "Select"
-                                    }
-                                    onChange={field.onChange}
-                                  />
-                                </FormControl>
-                              </div>
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                      </div>
-                    </FormBox>
-                  </div>
-                  <div className="w-full flex align-center justify-between">
-                    <Button
-                      size="sm"
-                      variant={"outline"}
-                      className="w-32"
-                      onClick={() => handlePreviousStep("3", "2")}
-                    >
-                      Back
-                    </Button>
-                    <Button
-                      size="sm"
-                      className="w-32 gap-2"
-                      onClick={() => {
-                        console.log(formMotorAndCouplingDetail.getValues());
-                        handleNextStep("3", "4", formMotorAndCouplingDetail);
-                      }}
-                    >
-                      <PlusCircle className="h-3.5 w-3.5" />
-                      <span>Submit</span>
-                    </Button>
-                  </div>
-                </div>
-              </form>
-            </Form>
-          </TabsContent>
-          {/* Mechanical Seal Details */}
-          <TabsContent
-            value="4"
-            className="container flex-auto space-x-2 space-y-3 py-3"
-          >
-            <h2 className="w-full text-2xl font-bold flex items-center justify-center">
-              Mechanical Seal Details
-            </h2>
-            <Form {...formMechanicalSealDetail}>
-              <form>
-                <div className="flex flex-col">
-                  <div className="text-foreground dark:text-foreground grow flex-1">
-                    <FormBox field="Mechanical Seal Details">
-                      <div className="space-y-2">
-                        <FormField
-                          control={formMechanicalSealDetail.control}
-                          name="shaft_seal_code_name"
-                          render={({ field }) => (
-                            <FormItem>
-                              <div className="w-full flex sm:flex-row flex-col gap-4 sm:gap-0 sm:items-center">
-                                <FormLabel className="w-32 lg:w-44">
-                                  Select Shaft Seal Model
-                                </FormLabel>
-                                <div className="w-full flex gap-2">
-                                  <FormControl>
-                                    <Input
-                                      placeholder="Shaft / Seal Model"
-                                      {...field}
-                                      readOnly
-                                      defaultValue={
-                                        getFormData("formData4")
-                                          .shaft_seal_code_name
-                                          ? getFormData("formData4")
-                                              .shaft_seal_code_name
-                                          : ""
-                                      }
-                                    />
-                                  </FormControl>
-                                  <Sheet>
-                                    <SheetTrigger asChild>
-                                      <Button
-                                        type="button"
-                                        className="w-32 gap-1"
-                                      >
-                                        <Search className="h-3.5 w-3.5" />
-                                        Find
-                                      </Button>
-                                    </SheetTrigger>
-                                    <SheetContent
-                                      side="right"
-                                      className="w-[400px] sm:w-[540px]"
-                                      style={{ zIndex: 1000 }}
-                                    >
-                                      <SheetHeader>
-                                        <SheetTitle>
-                                          Select a Shaft / Seal
-                                        </SheetTitle>
-                                        <SheetDescription>
-                                          Choose from the list below
-                                        </SheetDescription>
-                                      </SheetHeader>
-                                      <div className="py-6">
-                                        <Input
-                                          placeholder="Search model..."
-                                          className="mb-6"
-                                          onChange={(e) => {
-                                            const searchValue =
-                                              e.target.value.toLowerCase(); // Ensure case insensitivity
-                                            const filterData =
-                                              pumpShaftSealLOVResponse?.filter(
-                                                (data) =>
-                                                  data.shaft_seal_code_name
-                                                    ?.toLowerCase()
-                                                    .includes(searchValue),
-                                              );
-                                            setSearchKey({
-                                              ...searchKey,
-                                              pump_shaft_seal_lov_search:
-                                                e.target.value,
-                                            });
-
-                                            setPumpShaftSealLOVData(filterData);
-                                          }}
-                                        />
-                                        <div className="space-y-4 h-[400px] max-h-[400px] overflow-y-auto">
-                                          {searchKey.pump_shaft_seal_lov_search ===
-                                          "" ? (
-                                            pumpShaftSealLOVResponse?.map(
-                                              (data) => (
-                                                <SheetClose
-                                                  key={data.shaft_seal_lov_id}
-                                                  className="p-3 border rounded-md cursor-pointer hover:bg-muted flex flex-col w-full"
-                                                  onClick={() => {
-                                                    handleResetMechanicalSealLOV(
-                                                      data,
-                                                    );
-                                                  }}
-                                                >
-                                                  <div className="font-medium">
-                                                    {data.shaft_seal_code_name}
-                                                  </div>
-                                                  <div className="text-sm text-muted-foreground">
-                                                    Material :{" "}
-                                                    {data.shaft_seal_material}
-                                                  </div>
-                                                  <div className="text-sm text-muted-foreground">
-                                                    API Plan :{" "}
-                                                    {
-                                                      data.mechanical_seal_api_plan
-                                                    }
-                                                  </div>
-                                                </SheetClose>
-                                              ),
-                                            )
-                                          ) : pumpShaftSealData &&
-                                            pumpShaftSealData?.length > 0 ? (
-                                            pumpShaftSealData.map((data) => (
-                                              <SheetClose
-                                                key={data.shaft_seal_lov_id}
-                                                className="p-3 border rounded-md cursor-pointer hover:bg-muted flex flex-col w-full"
-                                                onClick={() => {
-                                                  setSearchKey({
-                                                    ...searchKey,
-                                                    pump_shaft_seal_lov_search:
-                                                      "",
-                                                  });
-                                                  handleResetMechanicalSealLOV(
-                                                    data,
-                                                  );
-                                                }}
-                                              >
-                                                <div className="font-medium">
-                                                  {`${data.shaft_seal_code_name}`}
-                                                </div>
-                                                <div className="text-sm text-muted-foreground">
-                                                  Material :{" "}
-                                                  {data.shaft_seal_material}
-                                                </div>
-                                                <div className="text-sm text-muted-foreground">
-                                                  API Plan :{" "}
-                                                  {
-                                                    data.mechanical_seal_api_plan
-                                                  }
-                                                </div>
-                                              </SheetClose>
-                                            ))
-                                          ) : (
-                                            <div className="h-[400px] p-3 border rounded-md flex justify-center items-center">
-                                              <p className="text-sm">
-                                                Pump not found.
-                                              </p>
-                                            </div>
-                                          )}
-                                        </div>
-                                      </div>
-                                      <SheetFooter>
-                                        <SheetClose asChild>
-                                          <Button type="button">Done</Button>
-                                        </SheetClose>
-                                      </SheetFooter>
-                                    </SheetContent>
-                                  </Sheet>
-                                </div>
-                              </div>
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                        <FormField
-                          control={formMechanicalSealDetail.control}
-                          name="shaft_seal_design"
-                          render={({ field }) => (
-                            <FormItem>
-                              <div className="flex items-center">
-                                <FormLabel className="w-32 lg:w-44 ">
-                                  Design
-                                </FormLabel>
-                                <FormControl className="w-full">
-                                  <Input
-                                    placeholder="Design"
-                                    {...field}
-                                    readOnly
-                                    defaultValue={
-                                      getFormData("formData4").shaft_seal_design
-                                        ? getFormData("formData4")
-                                            .shaft_seal_design
-                                        : ""
-                                    }
-                                  />
-                                </FormControl>
-                              </div>
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                        <FormField
-                          control={formMechanicalSealDetail.control}
-                          name="shaft_seal_brand"
-                          render={({ field }) => (
-                            <FormItem>
-                              <div className="flex items-center">
-                                <FormLabel className="w-32 lg:w-44">
-                                  Brand
-                                </FormLabel>
-                                <FormControl className="w-full">
-                                  <Input
-                                    placeholder="Brand"
-                                    {...field}
-                                    readOnly
-                                    defaultValue={
-                                      getFormData("formData4").shaft_seal_brand
-                                        ? getFormData("formData4")
-                                            .shaft_seal_brand
-                                        : ""
-                                    }
-                                  />
-                                </FormControl>
-                              </div>
-
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                        <FormField
-                          control={formMechanicalSealDetail.control}
-                          name="shaft_seal_model"
-                          render={({ field }) => (
-                            <FormItem>
-                              <div className="flex items-center">
-                                <FormLabel className="w-32 lg:w-44">
-                                  Model
-                                </FormLabel>
-                                <FormControl className="w-full">
-                                  <Input
-                                    placeholder="Model"
-                                    {...field}
-                                    readOnly
-                                    defaultValue={
-                                      getFormData("formData4").shaft_seal_model
-                                        ? getFormData("formData4")
-                                            .shaft_seal_model
-                                        : ""
-                                    }
-                                  />
-                                </FormControl>
-                              </div>
-
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                        <FormField
-                          control={formMechanicalSealDetail.control}
-                          name="shaft_seal_material"
-                          render={({ field }) => (
-                            <FormItem>
-                              <div className="flex items-center">
-                                <FormLabel className="w-32 lg:w-44">
-                                  Material
-                                </FormLabel>
-                                <FormControl className="w-full">
-                                  <Input
-                                    placeholder="Material"
-                                    {...field}
-                                    readOnly
-                                    defaultValue={
-                                      getFormData("formData4")
-                                        .shaft_seal_material
-                                        ? getFormData("formData4")
-                                            .shaft_seal_material
-                                        : ""
-                                    }
-                                  />
-                                </FormControl>
-                              </div>
-
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                        <FormField
-                          control={formMechanicalSealDetail.control}
-                          name="mech_size_unit"
-                          render={({ field: Field }) => (
-                            <FormItem>
-                              <div className="w-full flex items-center">
-                                <FormLabel className="w-32 lg:w-44">
-                                  Size
-                                </FormLabel>
-                                <div className="w-full flex gap-2">
-                                  {/* Input for density */}
-                                  <FormField
-                                    control={formMechanicalSealDetail.control}
-                                    name="mech_size"
-                                    render={({ field: Field }) => (
-                                      <FormControl className="w-full">
-                                        <Input
-                                          placeholder="Size"
-                                          {...Field}
-                                          readOnly
-                                        />
-                                      </FormControl>
-                                    )}
-                                  />
-                                  <FormControl className="md:max-w-[500px]">
-                                    <Combobox
-                                      className="min-w-[86px]"
-                                      items={
-                                        handleLOVDataFilter(
-                                          "unit_size",
-                                          "pump_unit",
-                                        ) || []
-                                      } // Dropdown options
-                                      label={
-                                        formMechanicalSealDetail.getValues(
-                                          "mech_size_unit",
-                                        )
-                                          ? formMechanicalSealDetail.getValues(
-                                              "mech_size_unit",
-                                            )
-                                          : "Select"
-                                      }
-                                      onChange={(value) => {
-                                        Field.onChange(value); // Update form state
-                                      }}
-                                    />
-                                  </FormControl>
-                                </div>
-                              </div>
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                        <FormField
-                          control={formMechanicalSealDetail.control}
-                          name="seal_cham"
-                          render={({ field }) => (
-                            <FormItem>
-                              <div className="flex items-center">
-                                <FormLabel className="w-32 lg:w-44">
-                                  Seal Chamber
-                                </FormLabel>
-                                <FormControl className="w-full">
-                                  <Input
-                                    placeholder="Seal Chamber"
-                                    {...field}
-                                    readOnly
-                                    defaultValue={
-                                      getFormData("formData4").seal_cham
-                                        ? getFormData("formData4").seal_cham
-                                        : ""
-                                    }
-                                  />
-                                </FormControl>
-                              </div>
-
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                        <FormField
-                          control={formMechanicalSealDetail.control}
-                          name="mechanical_seal_api_plan"
-                          render={({ field }) => (
-                            <FormItem>
-                              <div className="flex items-center">
-                                <FormLabel className="w-32 lg:w-44">
-                                  API Plan
-                                </FormLabel>
-                                <FormControl className="w-full">
-                                  <Input
-                                    placeholder="API Plan"
-                                    {...field}
-                                    readOnly
-                                    defaultValue={
-                                      getFormData("formData4")
-                                        .mechanical_seal_api_plan
-                                        ? getFormData("formData4")
-                                            .mechanical_seal_api_plan
-                                        : ""
-                                    }
-                                  />
-                                </FormControl>
-                              </div>
-
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                        <FormField
-                          control={formMechanicalSealDetail.control}
-                          name="mech_main_pre_unit"
-                          render={({ field: Field }) => (
-                            <FormItem>
-                              <div className="w-full flex items-center">
-                                <FormLabel className="w-32 lg:w-44">
-                                  Main Pressure
-                                </FormLabel>
-                                <div className="w-full flex gap-2">
-                                  {/* Input for pump_speed */}
-                                  <FormField
-                                    control={formMechanicalSealDetail.control}
-                                    name="mech_main_pre"
-                                    render={({ field: Field }) => (
-                                      <FormControl className="w-full">
-                                        <Input
-                                          placeholder="Main Pressure"
-                                          {...Field}
-                                          defaultValue={
-                                            getFormData("formData4")
-                                              .mech_main_pre
-                                              ? getFormData("formData4")
-                                                  .mech_main_pre
-                                              : ""
-                                          }
-                                        />
-                                      </FormControl>
-                                    )}
-                                  />
-                                  {/* Combobox for pump_speed_unit */}
-                                  <FormControl className="md:max-w-[500px]">
-                                    <Combobox
-                                      className="min-w-[86px]"
-                                      items={
-                                        handleLOVDataFilter(
-                                          "unit_pressure",
-                                          "pump_unit",
-                                        ) || []
-                                      } // Dropdown options
-                                      label={
-                                        getFormData("formData4")
-                                          .mech_main_pre_unit
-                                          ? getFormData("formData4")
-                                              .mech_main_pre_unit
-                                          : formMechanicalSealDetail.getValues(
-                                                "mech_main_pre_unit",
-                                              )
-                                            ? formMechanicalSealDetail.getValues(
-                                                "mech_main_pre_unit",
-                                              )
-                                            : "Select"
-                                      }
-                                      onChange={(value) => {
-                                        Field.onChange(value); // Update form state
-                                      }}
-                                    />
-                                  </FormControl>
-                                </div>
-                              </div>
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                        <FormField
-                          control={formMechanicalSealDetail.control}
-                          name="mech_main_temp"
-                          render={({ field }) => (
-                            <FormItem>
-                              <div className="flex items-center">
-                                <FormLabel className="w-32 lg:w-44 ">
-                                  Mechanical Seal Temperature (°C)
-                                </FormLabel>
-                                <FormControl className="w-full">
-                                  <Input
-                                    placeholder="Mechanical Seal Temperature (°C)"
-                                    {...field}
-                                    defaultValue={
-                                      getFormData("formData4").mech_main_temp
-                                        ? getFormData("formData4")
-                                            .mech_main_temp
-                                        : ""
-                                    }
-                                  />
-                                </FormControl>
-                              </div>
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                      </div>
-                    </FormBox>
-                  </div>
-                  <div className="w-full flex align-center justify-between">
-                    <Button
-                      size="sm"
-                      variant={"outline"}
-                      className="w-32"
-                      onClick={() => handlePreviousStep("4", "3")}
-                    >
-                      Back
-                    </Button>
-                    <Button
-                      size="sm"
-                      className="w-32 gap-2"
-                      onClick={() => {
-                        console.log(formMechanicalSealDetail.getValues());
-                        handleNextStep("4", "5", formMechanicalSealDetail);
-                      }}
-                    >
-                      <PlusCircle className="h-3.5 w-3.5" />
-                      <span>Submit</span>
-                    </Button>
-                  </div>
-                </div>
-              </form>
-            </Form>
-          </TabsContent>
-          {/* Flange and Bearing Details */}
-          <TabsContent
-            value="5"
-            className="container flex-auto space-x-2 space-y-3 py-3"
-          >
-            <h2 className="w-full text-2xl font-bold flex items-center justify-center">
-              Flange and Bearing Details
-            </h2>
-            <Form {...formFlangeAndBearingDetail}>
-              <form>
-                <div className="flex flex-col">
-                  {/* Suction Flange Detail */}
-                  <div className="text-foreground dark:text-foreground grow flex-1">
-                    <FormBox field="Suction Flange Details">
-                      <div className="space-y-2">
-                        <FormField
-                          control={formFlangeAndBearingDetail.control}
-                          name="flang_con_std"
-                          render={({ field }) => (
-                            <FormItem>
-                              <div className="flex items-center">
-                                <FormLabel className="w-32 lg:w-44 ">
-                                  Flange Connection Standard
-                                </FormLabel>
-                                <FormControl className="w-full">
-                                  <Combobox
-                                    className="min-w-[86px]"
-                                    items={
-                                      handleLOVDataFilter(
-                                        "pump_flang_con_std",
-                                        "pump_data",
-                                      ) || []
-                                    } // Dropdown options
-                                    label={
-                                      getFormData("formData5").flang_con_std
-                                        ? getFormData("formData5").flang_con_std
-                                        : formFlangeAndBearingDetail.getValues(
-                                              "flang_con_std",
-                                            )
-                                          ? formFlangeAndBearingDetail.getValues(
-                                              "flang_con_std",
-                                            )
-                                          : "Select"
-                                    }
-                                    onChange={(value) => {
-                                      field.onChange(value); // Update form state
-                                    }}
-                                  />
-                                </FormControl>
-                              </div>
-
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                        <FormField
-                          control={formFlangeAndBearingDetail.control}
-                          name="pump_suction_rating"
-                          render={({ field }) => (
-                            <FormItem>
-                              <div className="flex items-center">
-                                <FormLabel className="w-32 lg:w-44 ">
-                                  Suction rating
-                                </FormLabel>
-                                <FormControl className="w-full">
-                                  <Combobox
-                                    className="min-w-[86px]"
-                                    items={
-                                      handleLOVDataFilter(
-                                        "pump_flange_rating",
-                                        "pump_data",
-                                      ) || []
-                                    } // Dropdown options
-                                    label={
-                                      getFormData("formData5")
-                                        .pump_suction_rating
-                                        ? getFormData("formData5")
-                                            .pump_suction_rating
-                                        : formFlangeAndBearingDetail.getValues(
-                                              "pump_suction_rating",
-                                            )
-                                          ? formFlangeAndBearingDetail.getValues(
-                                              "pump_suction_rating",
-                                            )
-                                          : "Select"
-                                    }
-                                    onChange={(value) => {
-                                      field.onChange(value); // Update form state
-                                    }}
-                                  />
-                                </FormControl>
-                              </div>
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                        <FormField
-                          control={formFlangeAndBearingDetail.control}
-                          name="pump_suction_size"
-                          render={({ field }) => (
-                            <FormItem>
-                              <div className="flex items-center">
-                                <FormLabel className="w-32 lg:w-44 ">
-                                  Suction size
-                                </FormLabel>
-                                <FormControl className="w-full">
-                                  <Combobox
-                                    className="min-w-[86px]"
-                                    items={
-                                      handleLOVDataFilter(
-                                        "pump_flange_size",
-                                        "pump_data",
-                                      ) || []
-                                    } // Dropdown options
-                                    label={
-                                      getFormData("formData5").pump_suction_size
-                                        ? getFormData("formData5")
-                                            .pump_suction_size
-                                        : formFlangeAndBearingDetail.getValues(
-                                              "pump_suction_size",
-                                            )
-                                          ? formFlangeAndBearingDetail.getValues(
-                                              "pump_suction_size",
-                                            )
-                                          : "Select"
-                                    }
-                                    onChange={(value) => {
-                                      field.onChange(value); // Update form state
-                                    }}
-                                  />
-                                </FormControl>
-                              </div>
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                        <FormField
-                          control={formFlangeAndBearingDetail.control}
-                          name="suction_pipe_sch"
-                          render={({ field }) => (
-                            <FormItem>
-                              <div className="flex items-center">
-                                <FormLabel className="w-32 lg:w-44 ">
-                                  Suction Pipe SCH.
-                                </FormLabel>
-                                <FormControl className="w-full">
-                                  <Combobox
-                                    className="min-w-[86px]"
-                                    items={
-                                      handleLOVDataFilter(
-                                        "pump_flange_pipe_sch",
-                                        "pump_data",
-                                      ) || []
-                                    } // Dropdown options
-                                    label={
-                                      getFormData("formData5").suction_pipe_sch
-                                        ? getFormData("formData5")
-                                            .suction_pipe_sch
-                                        : formFlangeAndBearingDetail.getValues(
-                                              "suction_pipe_sch",
-                                            )
-                                          ? formFlangeAndBearingDetail.getValues(
-                                              "suction_pipe_sch",
-                                            )
-                                          : "Select"
-                                    }
-                                    onChange={(value) => {
-                                      field.onChange(value); // Update form state
-                                    }}
-                                  />
-                                </FormControl>
-                              </div>
-
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                        <FormField
-                          control={formFlangeAndBearingDetail.control}
-                          name="suction_pipe_size"
-                          render={({ field }) => (
-                            <FormItem>
-                              <div className="flex items-center">
-                                <FormLabel className="w-32 lg:w-44 ">
-                                  Suction Pipe Size
-                                </FormLabel>
-                                <FormControl className="w-full">
-                                  <Combobox
-                                    className="min-w-[86px]"
-                                    items={
-                                      handleLOVDataFilter(
-                                        "pipe_size",
-                                        "pump_data",
-                                      ) || []
-                                    } // Dropdown options
-                                    label={
-                                      getFormData("formData5").suction_pipe_size
-                                        ? getFormData("formData5")
-                                            .suction_pipe_size
-                                        : "Select"
-                                    }
-                                    onChange={(value) => {
-                                      field.onChange(value); // Update form state
-                                    }}
-                                  />
-                                </FormControl>
-                              </div>
-
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                        <FormField
-                          control={formFlangeAndBearingDetail.control}
-                          name="suction_pipe_id_unit"
-                          render={({ field: suctionSizeField }) => (
-                            <FormItem>
-                              <div className="w-full flex items-center">
-                                <FormLabel className="w-32 lg:w-44">
-                                  Suction Pipe ID.
-                                </FormLabel>
-                                <div className="w-full flex gap-2">
-                                  {/* Input for pump_suction_size */}
-                                  <FormField
-                                    control={formFlangeAndBearingDetail.control}
-                                    name="suction_pipe_id"
-                                    render={({ field: Field }) => (
-                                      <FormControl className="w-full">
-                                        <Input
-                                          placeholder="Suction Pipe ID."
-                                          {...Field}
-                                          defaultValue={
-                                            getFormData("formData5")
-                                              .suction_pipe_id
-                                              ? getFormData("formData5")
-                                                  .suction_pipe_id
-                                              : ""
-                                          }
-                                        />
-                                      </FormControl>
-                                    )}
-                                  />
-                                  <FormControl className="md:max-w-[500px]">
-                                    <Combobox
-                                      className="min-w-[86px]"
-                                      items={
-                                        handleLOVDataFilter(
-                                          "unit_size",
-                                          "pump_unit",
-                                        ) || []
-                                      } // Dropdown options
-                                      label={
-                                        getFormData("formData5")
-                                          .suction_pipe_id_unit
-                                          ? getFormData("formData5")
-                                              .suction_pipe_id_unit
-                                          : formFlangeAndBearingDetail.getValues(
-                                                "suction_pipe_id_unit",
-                                              )
-                                            ? formFlangeAndBearingDetail.getValues(
-                                                "suction_pipe_id_unit",
-                                              )
-                                            : "Select"
-                                      }
-                                      onChange={(value) => {
-                                        suctionSizeField.onChange(value); // Update form state
-                                      }}
-                                    />
-                                  </FormControl>
-                                </div>
-                              </div>
-
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                        <FormField
-                          control={formFlangeAndBearingDetail.control}
-                          name="suction_pipe_length_unit"
-                          render={({ field: suctionSizeField }) => (
-                            <FormItem>
-                              <div className="w-full flex items-center">
-                                <FormLabel className="w-32 lg:w-44">
-                                  Suction Pipe Length
-                                </FormLabel>
-                                <div className="w-full flex gap-2">
-                                  {/* Input for pump_suction_size */}
-                                  <FormField
-                                    control={formFlangeAndBearingDetail.control}
-                                    name="suction_pipe_length"
-                                    render={({ field: Field }) => (
-                                      <FormControl className="w-full">
-                                        <Input
-                                          placeholder="Suction Pipe Length"
-                                          {...Field}
-                                          defaultValue={
-                                            getFormData("formData5")
-                                              .suction_pipe_length
-                                              ? getFormData("formData5")
-                                                  .suction_pipe_length
-                                              : ""
-                                          }
-                                        />
-                                      </FormControl>
-                                    )}
-                                  />
-                                  <FormControl className="md:max-w-[500px]">
-                                    <Combobox
-                                      className="min-w-[86px]"
-                                      items={
-                                        handleLOVDataFilter(
-                                          "unit_size",
-                                          "pump_unit",
-                                        ) || []
-                                      } // Dropdown options
-                                      label={
-                                        getFormData("formData5")
-                                          .suction_pipe_length_unit
-                                          ? getFormData("formData5")
-                                              .suction_pipe_length_unit
-                                          : formFlangeAndBearingDetail.getValues(
-                                                "suction_pipe_length_unit",
-                                              )
-                                            ? formFlangeAndBearingDetail.getValues(
-                                                "suction_pipe_length_unit",
-                                              )
-                                            : "Select"
-                                      }
-                                      onChange={(value) => {
-                                        suctionSizeField.onChange(value); // Update form state
-                                      }}
-                                    />
-                                  </FormControl>
-                                </div>
-                              </div>
-
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                        <FormField
-                          control={formFlangeAndBearingDetail.control}
-                          name="suction_elbow"
-                          render={({ field }) => (
-                            <FormItem>
-                              <div className="flex items-center">
-                                <FormLabel className="w-32 lg:w-44">
-                                  Suction Elbow Pipe
-                                </FormLabel>
-                                <FormControl className="w-full">
-                                  <Input
-                                    placeholder="Suction Elbow Pipe"
-                                    {...field}
-                                    type="number"
-                                  />
-                                </FormControl>
-                              </div>
-
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                        <FormField
-                          control={formFlangeAndBearingDetail.control}
-                          name="suction_tee"
-                          render={({ field }) => (
-                            <FormItem>
-                              <div className="flex items-center">
-                                <FormLabel className="w-32 lg:w-44">
-                                  Suction Tee Pipe
-                                </FormLabel>
-                                <FormControl className="w-full">
-                                  <Input
-                                    placeholder="Suction Tee Pipe"
-                                    {...field}
-                                    type="number"
-                                  />
-                                </FormControl>
-                              </div>
-
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                        <FormField
-                          control={formFlangeAndBearingDetail.control}
-                          name="suction_reducer"
-                          render={({ field }) => (
-                            <FormItem>
-                              <div className="flex items-center">
-                                <FormLabel className="w-32 lg:w-44">
-                                  Suction Reducer Pipe
-                                </FormLabel>
-                                <FormControl className="w-full">
-                                  <Input
-                                    placeholder="Suction Reducer Pipe"
-                                    {...field}
-                                    type="number"
-                                  />
-                                </FormControl>
-                              </div>
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                        <FormField
-                          control={formFlangeAndBearingDetail.control}
-                          name="suction_valve"
-                          render={({ field }) => (
-                            <FormItem>
-                              <div className="flex items-center">
-                                <FormLabel className="w-32 lg:w-44">
-                                  Suction Valve
-                                </FormLabel>
-                                <FormControl className="w-full">
-                                  <Input
-                                    placeholder="Suction Valve"
-                                    {...field}
-                                    type="number"
-                                  />
-                                </FormControl>
-                              </div>
-
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                        <FormField
-                          control={formFlangeAndBearingDetail.control}
-                          name="suction_y_strainer"
-                          render={({ field }) => (
-                            <FormItem>
-                              <div className="flex items-center">
-                                <FormLabel className="w-32 lg:w-44">
-                                  Suction Y Strainer
-                                </FormLabel>
-                                <FormControl className="w-full">
-                                  <Input
-                                    placeholder="Suction Y Strainer"
-                                    {...field}
-                                    type="number"
-                                  />
-                                </FormControl>
-                              </div>
-
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                        <FormField
-                          control={formFlangeAndBearingDetail.control}
-                          name="suction_other"
-                          render={({ field }) => (
-                            <FormItem>
-                              <div className="flex items-center">
-                                <FormLabel className="w-32 lg:w-44">
-                                  Other Component
-                                </FormLabel>
-                                <FormControl className="w-full">
-                                  <Input
-                                    placeholder="Other Component"
-                                    {...field}
-                                    type="number"
-                                  />
-                                </FormControl>
-                              </div>
-
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                        <FormField
-                          control={formFlangeAndBearingDetail.control}
-                          name="suction_equi_length"
-                          render={({ field }) => (
-                            <FormItem>
-                              <div className="flex items-center">
-                                <FormLabel className="w-32 lg:w-44">
-                                  Suction Equivalent length
-                                </FormLabel>
-                                <FormControl className="w-full">
-                                  <Input
-                                    placeholder="Suction Equivalent length"
-                                    {...field}
-                                  />
-                                </FormControl>
-                              </div>
-
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                        <FormField
-                          control={formFlangeAndBearingDetail.control}
-                          name="suction_head_unit"
-                          render={({ field: suctionSizeField }) => (
-                            <FormItem>
-                              <div className="w-full flex items-center">
-                                <FormLabel className="w-32 lg:w-44">
-                                  Suction Head
-                                </FormLabel>
-                                <div className="w-full flex gap-2">
-                                  {/* Input for pump_suction_size */}
-                                  <FormField
-                                    control={formFlangeAndBearingDetail.control}
-                                    name="suction_head"
-                                    render={({ field: Field }) => (
-                                      <FormControl className="w-full">
-                                        <Input
-                                          placeholder="Suction Head"
-                                          {...Field}
-                                          defaultValue={
-                                            getFormData("formData5")
-                                              .suction_head
-                                              ? getFormData("formData5")
-                                                  .suction_head
-                                              : ""
-                                          }
-                                        />
-                                      </FormControl>
-                                    )}
-                                  />
-                                  {/* Combobox for pump_suction_size_unit */}
-                                  <FormControl className="md:max-w-[500px]">
-                                    <Combobox
-                                      className="min-w-[86px]"
-                                      items={
-                                        handleLOVDataFilter(
-                                          "unit_head",
-                                          "pump_unit",
-                                        ) || []
-                                      } // Dropdown options
-                                      label={
-                                        getFormData("formData5")
-                                          .suction_head_unit
-                                          ? getFormData("formData5")
-                                              .suction_head_unit
-                                          : formFlangeAndBearingDetail.getValues(
-                                                "suction_head_unit",
-                                              )
-                                            ? formFlangeAndBearingDetail.getValues(
-                                                "suction_head_unit",
-                                              )
-                                            : "Select"
-                                      }
-                                      onChange={(value) => {
-                                        suctionSizeField.onChange(value); // Update form state
-                                      }}
-                                    />
-                                  </FormControl>
-                                </div>
-                              </div>
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                        <FormField
-                          control={formFlangeAndBearingDetail.control}
-                          name="suction_velo_unit"
-                          render={({ field: suctionSizeField }) => (
-                            <FormItem>
-                              <div className="w-full flex items-center">
-                                <FormLabel className="w-32 lg:w-44">
-                                  Suction Velocity
-                                </FormLabel>
-                                <div className="w-full flex gap-2">
-                                  {/* Input for pump_suction_size */}
-                                  <FormField
-                                    control={formFlangeAndBearingDetail.control}
-                                    name="suction_velo"
-                                    render={({ field: Field }) => (
-                                      <FormControl className="w-full">
-                                        <Input
-                                          placeholder="Suction Velocity"
-                                          {...Field}
-                                          defaultValue={
-                                            getFormData("formData5")
-                                              .suction_velo
-                                              ? getFormData("formData5")
-                                                  .suction_velo
-                                              : ""
-                                          }
-                                        />
-                                      </FormControl>
-                                    )}
-                                  />
-                                  {/* Combobox for pump_suction_size_unit */}
-                                  <FormControl className="md:max-w-[500px]">
-                                    <Combobox
-                                      className="min-w-[86px]"
-                                      items={
-                                        handleLOVDataFilter(
-                                          "unit_velocity",
-                                          "pump_unit",
-                                        ) || []
-                                      } // Dropdown options
-                                      label={
-                                        getFormData("formData5")
-                                          .suction_velo_unit
-                                          ? getFormData("formData5")
-                                              .suction_velo_unit
-                                          : formFlangeAndBearingDetail.getValues(
-                                                "suction_velo_unit",
-                                              )
-                                            ? formFlangeAndBearingDetail.getValues(
-                                                "suction_velo_unit",
-                                              )
-                                            : "Select"
-                                      }
-                                      onChange={(value) => {
-                                        suctionSizeField.onChange(value); // Update form state
-                                      }}
-                                    />
-                                  </FormControl>
-                                </div>
-                              </div>
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                      </div>
-                    </FormBox>
-                  </div>
-                  {/* Discharge Flange Detail */}
-                  <div className="text-foreground dark:text-foreground grow flex-1">
-                    <FormBox field="Suction Flange Details">
-                      <div className="space-y-2">
-                        <FormField
-                          control={formFlangeAndBearingDetail.control}
-                          name="pump_discharge_rating"
-                          render={({ field }) => (
-                            <FormItem>
-                              <div className="flex items-center">
-                                <FormLabel className="w-32 lg:w-44 ">
-                                  Discharge rating
-                                </FormLabel>
-                                <FormControl className="w-full">
-                                  <Combobox
-                                    className="min-w-[86px]"
-                                    items={
-                                      handleLOVDataFilter(
-                                        "pump_flange_rating",
-                                        "pump_data",
-                                      ) || []
-                                    } // Dropdown options
-                                    label={
-                                      getFormData("formData5")
-                                        .pump_discharge_rating
-                                        ? getFormData("formData5")
-                                            .pump_discharge_rating
-                                        : formFlangeAndBearingDetail.getValues(
-                                              "pump_discharge_rating",
-                                            )
-                                          ? formFlangeAndBearingDetail.getValues(
-                                              "pump_discharge_rating",
-                                            )
-                                          : "Select"
-                                    }
-                                    onChange={(value) => {
-                                      field.onChange(value); // Update form state
-                                    }}
-                                  />
-                                </FormControl>
-                              </div>
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                        <FormField
-                          control={formFlangeAndBearingDetail.control}
-                          name="pump_discharge_size"
-                          render={({ field }) => (
-                            <FormItem>
-                              <div className="flex items-center">
-                                <FormLabel className="w-32 lg:w-44 ">
-                                  Discharge size
-                                </FormLabel>
-                                <FormControl className="w-full">
-                                  <Combobox
-                                    className="min-w-[86px]"
-                                    items={
-                                      handleLOVDataFilter(
-                                        "pump_flange_size",
-                                        "pump_data",
-                                      ) || []
-                                    } // Dropdown options
-                                    label={
-                                      getFormData("formData5")
-                                        .pump_discharge_size
-                                        ? getFormData("formData5")
-                                            .pump_discharge_size
-                                        : formFlangeAndBearingDetail.getValues(
-                                              "pump_discharge_size",
-                                            )
-                                          ? formFlangeAndBearingDetail.getValues(
-                                              "pump_discharge_size",
-                                            )
-                                          : "Select"
-                                    }
-                                    onChange={(value) => {
-                                      field.onChange(value); // Update form state
-                                    }}
-                                  />
-                                </FormControl>
-                              </div>
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                        <FormField
-                          control={formFlangeAndBearingDetail.control}
-                          name="discharge_pipe_sch"
-                          render={({ field }) => (
-                            <FormItem>
-                              <div className="flex items-center">
-                                <FormLabel className="w-32 lg:w-44 ">
-                                  Discharge Pipe SCH.
-                                </FormLabel>
-                                <FormControl className="w-full">
-                                  <Combobox
-                                    className="min-w-[86px]"
-                                    items={
-                                      handleLOVDataFilter(
-                                        "pump_flange_pipe_sch",
-                                        "pump_data",
-                                      ) || []
-                                    } // Dropdown options
-                                    label={
-                                      getFormData("formData5")
-                                        .discharge_pipe_sch
-                                        ? getFormData("formData5")
-                                            .discharge_pipe_sch
-                                        : formFlangeAndBearingDetail.getValues(
-                                              "discharge_pipe_sch",
-                                            )
-                                          ? formFlangeAndBearingDetail.getValues(
-                                              "discharge_pipe_sch",
-                                            )
-                                          : "Select"
-                                    }
-                                    onChange={(value) => {
-                                      field.onChange(value); // Update form state
-                                    }}
-                                  />
-                                </FormControl>
-                              </div>
-
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                        <FormField
-                          control={formFlangeAndBearingDetail.control}
-                          name="discharge_pipe_id_unit"
-                          render={({ field: suctionSizeField }) => (
-                            <FormItem>
-                              <div className="w-full flex items-center">
-                                <FormLabel className="w-32 lg:w-44">
-                                  Discharge Pipe ID.
-                                </FormLabel>
-                                <div className="w-full flex gap-2">
-                                  {/* Input for pump_suction_size */}
-                                  <FormField
-                                    control={formFlangeAndBearingDetail.control}
-                                    name="discharge_pipe_id"
-                                    render={({ field: Field }) => (
-                                      <FormControl className="w-full">
-                                        <Input
-                                          placeholder="Discharge Pipe ID."
-                                          {...Field}
-                                          defaultValue={
-                                            getFormData("formData5")
-                                              .discharge_pipe_id
-                                              ? getFormData("formData5")
-                                                  .discharge_pipe_id
-                                              : ""
-                                          }
-                                        />
-                                      </FormControl>
-                                    )}
-                                  />
-                                  <FormControl className="md:max-w-[500px]">
-                                    <Combobox
-                                      className="min-w-[86px]"
-                                      items={
-                                        handleLOVDataFilter(
-                                          "unit_size",
-                                          "pump_unit",
-                                        ) || []
-                                      } // Dropdown options
-                                      label={
-                                        getFormData("formData5")
-                                          .discharge_pipe_id_unit
-                                          ? getFormData("formData5")
-                                              .discharge_pipe_id_unit
-                                          : formFlangeAndBearingDetail.getValues(
-                                                "discharge_pipe_id_unit",
-                                              )
-                                            ? formFlangeAndBearingDetail.getValues(
-                                                "discharge_pipe_id_unit",
-                                              )
-                                            : "Select"
-                                      }
-                                      onChange={(value) => {
-                                        suctionSizeField.onChange(value); // Update form state
-                                      }}
-                                    />
-                                  </FormControl>
-                                </div>
-                              </div>
-
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                        <FormField
-                          control={formFlangeAndBearingDetail.control}
-                          name="discharge_pipe_length_h_unit"
-                          render={({ field: suctionSizeField }) => (
-                            <FormItem>
-                              <div className="w-full flex items-center">
-                                <FormLabel className="w-32 lg:w-44">
-                                  Horizontal Discharge Pipe Length
-                                </FormLabel>
-                                <div className="w-full flex gap-2">
-                                  {/* Input for pump_suction_size */}
-                                  <FormField
-                                    control={formFlangeAndBearingDetail.control}
-                                    name="discharge_pipe_length_h"
-                                    render={({ field: Field }) => (
-                                      <FormControl className="w-full">
-                                        <Input
-                                          placeholder="Horizontal Discharge Pipe Length"
-                                          {...Field}
-                                          defaultValue={
-                                            getFormData("formData5")
-                                              .discharge_pipe_length_h
-                                              ? getFormData("formData5")
-                                                  .discharge_pipe_length_h
-                                              : ""
-                                          }
-                                        />
-                                      </FormControl>
-                                    )}
-                                  />
-                                  <FormControl className="md:max-w-[500px]">
-                                    <Combobox
-                                      className="min-w-[86px]"
-                                      items={
-                                        handleLOVDataFilter(
-                                          "unit_size",
-                                          "pump_unit",
-                                        ) || []
-                                      } // Dropdown options
-                                      label={
-                                        getFormData("formData5")
-                                          .discharge_pipe_length_h_unit
-                                          ? getFormData("formData5")
-                                              .discharge_pipe_length_h_unit
-                                          : formFlangeAndBearingDetail.getValues(
-                                                "discharge_pipe_length_h_unit",
-                                              )
-                                            ? formFlangeAndBearingDetail.getValues(
-                                                "discharge_pipe_length_h_unit",
-                                              )
-                                            : "Select"
-                                      }
-                                      onChange={(value) => {
-                                        suctionSizeField.onChange(value); // Update form state
-                                      }}
-                                    />
-                                  </FormControl>
-                                </div>
-                              </div>
-
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                        <FormField
-                          control={formFlangeAndBearingDetail.control}
-                          name="discharge_pipe_length_v_unit"
-                          render={({ field: suctionSizeField }) => (
-                            <FormItem>
-                              <div className="w-full flex items-center">
-                                <FormLabel className="w-32 lg:w-44">
-                                  Vertical Discharge Pipe Length
-                                </FormLabel>
-                                <div className="w-full flex gap-2">
-                                  {/* Input for pump_suction_size */}
-                                  <FormField
-                                    control={formFlangeAndBearingDetail.control}
-                                    name="discharge_pipe_length_v"
-                                    render={({ field: Field }) => (
-                                      <FormControl className="w-full">
-                                        <Input
-                                          placeholder="Vertical Discharge Pipe Length"
-                                          {...Field}
-                                          defaultValue={
-                                            getFormData("formData5")
-                                              .discharge_pipe_length_v
-                                              ? getFormData("formData5")
-                                                  .discharge_pipe_length_v
-                                              : ""
-                                          }
-                                        />
-                                      </FormControl>
-                                    )}
-                                  />
-                                  <FormControl className="md:max-w-[500px]">
-                                    <Combobox
-                                      className="min-w-[86px]"
-                                      items={
-                                        handleLOVDataFilter(
-                                          "unit_size",
-                                          "pump_unit",
-                                        ) || []
-                                      } // Dropdown options
-                                      label={
-                                        getFormData("formData5")
-                                          .discharge_pipe_length_h_unit
-                                          ? getFormData("formData5")
-                                              .discharge_pipe_length_h_unit
-                                          : formFlangeAndBearingDetail.getValues(
-                                                "discharge_pipe_length_v_unit",
-                                              )
-                                            ? formFlangeAndBearingDetail.getValues(
-                                                "discharge_pipe_length_v_unit",
-                                              )
-                                            : "Select"
-                                      }
-                                      onChange={(value) => {
-                                        suctionSizeField.onChange(value); // Update form state
-                                      }}
-                                    />
-                                  </FormControl>
-                                </div>
-                              </div>
-
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                        <FormField
-                          control={formFlangeAndBearingDetail.control}
-                          name="discharge_elbow"
-                          render={({ field }) => (
-                            <FormItem>
-                              <div className="flex items-center">
-                                <FormLabel className="w-32 lg:w-44">
-                                  Discharge Elbow Pipe
-                                </FormLabel>
-                                <FormControl className="w-full">
-                                  <Input
-                                    placeholder="Brand"
-                                    {...field}
-                                    type="number"
-                                  />
-                                </FormControl>
-                              </div>
-
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                        <FormField
-                          control={formFlangeAndBearingDetail.control}
-                          name="discharge_tee"
-                          render={({ field }) => (
-                            <FormItem>
-                              <div className="flex items-center">
-                                <FormLabel className="w-32 lg:w-44">
-                                  Discharge Tee Pipe
-                                </FormLabel>
-                                <FormControl className="w-full">
-                                  <Input
-                                    placeholder="Discharge Tee Pipe"
-                                    {...field}
-                                    type="number"
-                                  />
-                                </FormControl>
-                              </div>
-
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                        <FormField
-                          control={formFlangeAndBearingDetail.control}
-                          name="discharge_reducer"
-                          render={({ field }) => (
-                            <FormItem>
-                              <div className="flex items-center">
-                                <FormLabel className="w-32 lg:w-44">
-                                  Discharge Reducer Pipe
-                                </FormLabel>
-                                <FormControl className="w-full">
-                                  <Input
-                                    placeholder="Discharge Reducer Pipe"
-                                    {...field}
-                                    type="number"
-                                  />
-                                </FormControl>
-                              </div>
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                        <FormField
-                          control={formFlangeAndBearingDetail.control}
-                          name="discharge_valve"
-                          render={({ field }) => (
-                            <FormItem>
-                              <div className="flex items-center">
-                                <FormLabel className="w-32 lg:w-44">
-                                  Discharge Valve
-                                </FormLabel>
-                                <FormControl className="w-full">
-                                  <Input
-                                    placeholder="Discharge Valve"
-                                    {...field}
-                                    type="number"
-                                  />
-                                </FormControl>
-                              </div>
-
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                        <FormField
-                          control={formFlangeAndBearingDetail.control}
-                          name="discharge_y_strainer"
-                          render={({ field }) => (
-                            <FormItem>
-                              <div className="flex items-center">
-                                <FormLabel className="w-32 lg:w-44">
-                                  Discharge Y Strainer
-                                </FormLabel>
-                                <FormControl className="w-full">
-                                  <Input
-                                    placeholder="Discharge Y Strainer"
-                                    {...field}
-                                    type="number"
-                                  />
-                                </FormControl>
-                              </div>
-
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                        <FormField
-                          control={formFlangeAndBearingDetail.control}
-                          name="discharge_other"
-                          render={({ field }) => (
-                            <FormItem>
-                              <div className="flex items-center">
-                                <FormLabel className="w-32 lg:w-44">
-                                  Other Component
-                                </FormLabel>
-                                <FormControl className="w-full">
-                                  <Input
-                                    placeholder="Other Component"
-                                    {...field}
-                                    type="number"
-                                  />
-                                </FormControl>
-                              </div>
-
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                        <FormField
-                          control={formFlangeAndBearingDetail.control}
-                          name="discharge_equi_length"
-                          render={({ field }) => (
-                            <FormItem>
-                              <div className="flex items-center">
-                                <FormLabel className="w-32 lg:w-44">
-                                  Discharge Equivalent length
-                                </FormLabel>
-                                <FormControl className="w-full">
-                                  <Input
-                                    placeholder="Discharge Equivalent length"
-                                    {...field}
-                                  />
-                                </FormControl>
-                              </div>
-
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                        <FormField
-                          control={formFlangeAndBearingDetail.control}
-                          name="discharge_velo_unit"
-                          render={({ field: suctionSizeField }) => (
-                            <FormItem>
-                              <div className="w-full flex items-center">
-                                <FormLabel className="w-32 lg:w-44">
-                                  Discharge Velocity
-                                </FormLabel>
-                                <div className="w-full flex gap-2">
-                                  {/* Input for pump_suction_size */}
-                                  <FormField
-                                    control={formFlangeAndBearingDetail.control}
-                                    name="discharge_velo"
-                                    render={({ field: Field }) => (
-                                      <FormControl className="w-full">
-                                        <Input
-                                          placeholder="Discharge Velocity"
-                                          {...Field}
-                                          defaultValue={
-                                            getFormData("formData5")
-                                              .discharge_velo
-                                              ? getFormData("formData5")
-                                                  .discharge_velo
-                                              : ""
-                                          }
-                                        />
-                                      </FormControl>
-                                    )}
-                                  />
-                                  {/* Combobox for pump_suction_size_unit */}
-                                  <FormControl className="md:max-w-[500px]">
-                                    <Combobox
-                                      className="min-w-[86px]"
-                                      items={
-                                        handleLOVDataFilter(
-                                          "unit_velocity",
-                                          "pump_unit",
-                                        ) || []
-                                      } // Dropdown options
-                                      label={
-                                        getFormData("formData5")
-                                          .discharge_velo_unit
-                                          ? getFormData("formData5")
-                                              .discharge_velo_unit
-                                          : formFlangeAndBearingDetail.getValues(
-                                                "discharge_velo_unit",
-                                              )
-                                            ? formFlangeAndBearingDetail.getValues(
-                                                "discharge_velo_unit",
-                                              )
-                                            : "Select"
-                                      }
-                                      onChange={(value) => {
-                                        suctionSizeField.onChange(value); // Update form state
-                                      }}
-                                    />
-                                  </FormControl>
-                                </div>
-                              </div>
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                      </div>
-                    </FormBox>
-                  </div>
-                  {/* Bearing Set1 */}
-                  <div className="text-foreground dark:text-foreground grow flex-1">
-                    <FormBox field="Bearing Set 1">
-                      <div className="space-y-2">
-                        <FormField
-                          control={formFlangeAndBearingDetail.control}
-                          name="bearing_nde_one"
-                          render={({ field }) => (
-                            <FormItem>
-                              <div className="flex items-center ">
-                                <FormLabel className="w-32 lg:w-44">
-                                  Bearing NDE
-                                </FormLabel>
-                                <FormControl className="w-full">
-                                  <Input
-                                    placeholder="Bearing NDE"
-                                    {...field}
-                                    defaultValue={
-                                      getFormData("formData5").bearing_nde_one
-                                        ? getFormData("formData5")
-                                            .bearing_nde_one
-                                        : ""
-                                    }
-                                  />
-                                </FormControl>
-                              </div>
-
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                        <FormField
-                          control={formFlangeAndBearingDetail.control}
-                          name="bearing_de_one"
-                          render={({ field }) => (
-                            <FormItem>
-                              <div className="flex items-center ">
-                                <FormLabel className="w-32 lg:w-44">
-                                  Bearing DE
-                                </FormLabel>
-                                <FormControl className="w-full">
-                                  <Input
-                                    placeholder="Bearing DE"
-                                    {...field}
-                                    defaultValue={
-                                      getFormData("formData5").bearing_de_one
-                                        ? getFormData("formData5")
-                                            .bearing_de_one
-                                        : ""
-                                    }
-                                  />
-                                </FormControl>
-                              </div>
-
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                      </div>
-                    </FormBox>
-                  </div>
-                  {/* Bearing Set2 */}
-                  <div className="text-foreground dark:text-foreground grow flex-1">
-                    <FormBox field="Bearing Set 2 (Optional)">
-                      <div className="space-y-2">
-                        <FormField
-                          control={formFlangeAndBearingDetail.control}
-                          name="bearing_nde_two"
-                          render={({ field }) => (
-                            <FormItem>
-                              <div className="flex items-center ">
-                                <FormLabel className="w-32 lg:w-44">
-                                  Bearing NDE
-                                </FormLabel>
-                                <FormControl className="w-full">
-                                  <Input
-                                    placeholder="Bearing NDE"
-                                    {...field}
-                                    defaultValue={
-                                      getFormData("formData5").bearing_nde_two
-                                        ? getFormData("formData5")
-                                            .bearing_nde_two
-                                        : ""
-                                    }
-                                  />
-                                </FormControl>
-                              </div>
-
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                        <FormField
-                          control={formFlangeAndBearingDetail.control}
-                          name="bearing_de_two"
-                          render={({ field }) => (
-                            <FormItem>
-                              <div className="flex items-center ">
-                                <FormLabel className="w-32 lg:w-44">
-                                  Bearing DE
-                                </FormLabel>
-                                <FormControl className="w-full">
-                                  <Input
-                                    placeholder="Bearing DE"
-                                    {...field}
-                                    defaultValue={
-                                      getFormData("formData5").bearing_de_two
-                                        ? getFormData("formData5")
-                                            .bearing_de_two
-                                        : ""
-                                    }
-                                  />
-                                </FormControl>
-                              </div>
-
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                      </div>
-                    </FormBox>
-                  </div>
-                  {/* Bearing Details */}
-                  <div className="text-foreground dark:text-foreground grow flex-1">
-                    <FormBox field="Bearing Details">
-                      <div className="space-y-2">
-                        <FormField
-                          control={formFlangeAndBearingDetail.control}
-                          name="bearing_last_chg_dt"
-                          render={({ field }) => (
-                            <FormItem>
-                              <div className="flex items-center ">
-                                <FormLabel className="w-32 lg:w-44">
-                                  Bearing Last Change Date
-                                </FormLabel>
-                                <FormControl className="w-full">
-                                  <Input
-                                    placeholder="Bearing Last Change Date"
-                                    {...field}
-                                    type="date"
-                                  />
-                                </FormControl>
-                              </div>
-
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                        <FormField
-                          control={formFlangeAndBearingDetail.control}
-                          name="bearing_lubric_type"
-                          render={({ field }) => (
-                            <FormItem>
-                              <div className="flex items-center">
-                                <FormLabel className="w-32 lg:w-44 ">
-                                  Bearing Lubrication Type
-                                </FormLabel>
-                                <FormControl className="w-full">
-                                  <Combobox
-                                    className="min-w-[86px]"
-                                    items={
-                                      handleLOVDataFilter(
-                                        "lubric_type",
-                                        "pump_data",
-                                      ) || []
-                                    } // Dropdown options
-                                    label={
-                                      getFormData("formData5")
-                                        .bearing_lubric_type
-                                        ? getFormData("formData5")
-                                            .bearing_lubric_type
-                                        : formFlangeAndBearingDetail.getValues(
-                                              "bearing_lubric_type",
-                                            )
-                                          ? formFlangeAndBearingDetail.getValues(
-                                              "bearing_lubric_type",
-                                            )
-                                          : "Select"
-                                    }
-                                    onChange={(value) => {
-                                      field.onChange(value); // Update form state
-                                    }}
-                                  />
-                                </FormControl>
-                              </div>
-
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                        <FormField
-                          control={formFlangeAndBearingDetail.control}
-                          name="bearing_lubric_brand"
-                          render={({ field }) => (
-                            <FormItem>
-                              <div className="flex items-center">
-                                <FormLabel className="w-32 lg:w-44 ">
-                                  Bearing Lubrication Brand
-                                </FormLabel>
-                                <FormControl className="w-full">
-                                  <Combobox
-                                    className="min-w-[86px]"
-                                    items={
-                                      handleLOVDataFilter(
-                                        "lubric_brand",
-                                        "pump_data",
-                                      ) || []
-                                    } // Dropdown options
-                                    label={
-                                      getFormData("formData5")
-                                        .bearing_lubric_brand
-                                        ? getFormData("formData5")
-                                            .bearing_lubric_brand
-                                        : formFlangeAndBearingDetail.getValues(
-                                              "bearing_lubric_brand",
-                                            )
-                                          ? formFlangeAndBearingDetail.getValues(
-                                              "bearing_lubric_brand",
-                                            )
-                                          : "Select"
-                                    }
-                                    onChange={(value) => {
-                                      field.onChange(value); // Update form state
-                                    }}
-                                  />
-                                </FormControl>
-                              </div>
-
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                        <FormField
-                          control={formFlangeAndBearingDetail.control}
-                          name="bearing_lubric_no"
-                          render={({ field }) => (
-                            <FormItem>
-                              <div className="flex items-center">
-                                <FormLabel className="w-32 lg:w-44 ">
-                                  Bearing Lubrication No.
-                                </FormLabel>
-                                <FormControl className="w-full">
-                                  <Combobox
-                                    className="min-w-[86px]"
-                                    items={
-                                      handleLOVDataFilter(
-                                        "lubric_no",
-                                        "pump_data",
-                                      ) || []
-                                    } // Dropdown options
-                                    label={
-                                      getFormData("formData5").bearing_lubric_no
-                                        ? getFormData("formData5")
-                                            .bearing_lubric_no
-                                        : formFlangeAndBearingDetail.getValues(
-                                              "bearing_lubric_no",
-                                            )
-                                          ? formFlangeAndBearingDetail.getValues(
-                                              "bearing_lubric_no",
-                                            )
-                                          : "Select"
-                                    }
-                                    onChange={(value) => {
-                                      field.onChange(value); // Update form state
-                                    }}
-                                  />
-                                </FormControl>
-                              </div>
-
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                        <FormField
-                          control={formFlangeAndBearingDetail.control}
-                          name="oil_seal"
-                          render={({ field }) => (
-                            <FormItem>
-                              <div className="flex items-center">
-                                <FormLabel className="w-32 lg:w-44 ">
-                                  Bearing Oil Seal
-                                </FormLabel>
-                                <FormControl className="w-full">
-                                  <Combobox
-                                    className="min-w-[86px]"
-                                    items={
-                                      handleLOVDataFilter(
-                                        "oil_seal",
-                                        "pump_data",
-                                      ) || []
-                                    } // Dropdown options
-                                    label={
-                                      getFormData("formData5").oil_seal
-                                        ? getFormData("formData5").oil_seal
-                                        : formFlangeAndBearingDetail.getValues(
-                                              "oil_seal",
-                                            )
-                                          ? formFlangeAndBearingDetail.getValues(
-                                              "oil_seal",
-                                            )
-                                          : "Select"
-                                    }
-                                    onChange={(value) => {
-                                      field.onChange(value); // Update form state
-                                    }}
-                                  />
-                                </FormControl>
-                              </div>
-
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                        <FormField
-                          control={formFlangeAndBearingDetail.control}
-                          name="rotation_de"
-                          render={({ field }) => (
-                            <FormItem>
-                              <div className="flex items-center">
-                                <FormLabel className="w-32 lg:w-44 ">
-                                  Rotation
-                                </FormLabel>
-                                <FormControl className="w-full">
-                                  <Combobox
-                                    className="min-w-[86px]"
-                                    items={
-                                      handleLOVDataFilter(
-                                        "rotation_de",
-                                        "pump_data",
-                                      ) || []
-                                    } // Dropdown options
-                                    label={
-                                      getFormData("formData5").rotation_de
-                                        ? getFormData("formData5").rotation_de
-                                        : formFlangeAndBearingDetail.getValues(
-                                              "rotation_de",
-                                            )
-                                          ? formFlangeAndBearingDetail.getValues(
-                                              "rotation_de",
-                                            )
-                                          : "Select"
-                                    }
-                                    onChange={(value) => {
-                                      field.onChange(value); // Update form state
-                                    }}
-                                  />
-                                </FormControl>
-                              </div>
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                      </div>
-                    </FormBox>
-                  </div>
-                  <div className="w-full flex align-center justify-between">
-                    <Button
-                      size="sm"
-                      variant={"outline"}
-                      className="w-32"
-                      onClick={() => handlePreviousStep("5", "4")}
-                    >
-                      Back
-                    </Button>
-                    <Button
-                      size="sm"
-                      className="w-32 gap-2"
-                      onClick={(e) => {
-                        e.preventDefault();
-                        handleDataSubmit();
-                      }}
-                    >
-                      <PlusCircle className="h-3.5 w-3.5" />
-                      <span>{isEditMode ? "Update" : "Submit"}</span>
-                    </Button>
-                  </div>
-                </div>
-              </form>
-            </Form>
-          </TabsContent>
-        </CardContent>
+          {v.company_code && (
+            <Facts
+              note="From the customer record — edit it in Customers"
+              items={[
+                ["Customer code", v.company_code],
+                ["Name (EN)", v.company_name_en],
+                ["Name (TH)", v.company_name_th],
+                ["Industry group", v.customer_industry_group],
+                ["Province", v.province],
+                ["Sales area", v.sales_area],
+                ["Address (EN)", v.address_en],
+                ["Address (TH)", v.address_th],
+                ["Map", v.map],
+              ]}
+            />
+          )}
+          <SubHead>Installation</SubHead>
+          <TextField control={c} name="tag_no" label="Tag no." required placeholder="e.g. P-1101A" />
+          <TextField control={c} name="serial_no" label="Serial no." optional />
+          <TextField control={c} name="location" label="Location" optional placeholder="e.g. Raw Water Pump House #1" />
+          {choice("pump_status", "Pump status", "pump_status", { optional: true })}
+          <SubHead>Document</SubHead>
+          <TextField control={c} name="doc_customer" label="Customer PO" optional />
+          <TextField control={c} name="doc_no" label="Document no." optional />
+          <TextField control={c} name="doc_date" label="Document date" optional type="date" />
+        </FormSection>
       </Card>
-      </FormLoader>
-    </Tabs>
+
+      {/* 2 · Pump model */}
+      <Card id="pe-model">
+        <FormSection
+          first
+          number={2}
+          title="Pump model"
+          description="Pick the model from the catalogue — its fixed specs fill in automatically."
+          control={c}
+          fields={["pump_code_name"]}
+          required={["pump_code_name"]}
+        >
+          <div className="col-span-full grid gap-x-5 gap-y-[18px] lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
+            <div className="min-w-0 space-y-[18px]">
+              <Chosen
+                form={form}
+                name="pump_code_name"
+                label="Pump model"
+                required
+                title={v.pump_code_name}
+                sub={[v.pump_brand, v.pump_model_size, v.pump_design, v.pump_type_name].filter(Boolean).join(" · ")}
+                empty="No model picked yet"
+                picker={
+                  <CataloguePicker
+                    title="Find pump model"
+                    description="Models from Pump Data."
+                    items={(modelQuery.data ?? []) as PumpDetailLOVResponse[]}
+                    getKey={(d) => d.pump_lov_id ?? d.pump_code_name ?? ""}
+                    getTitle={(d) => d.pump_code_name || d.pump_model || ""}
+                    getSub={(d) => [d.pump_brand, d.pump_model, d.pump_design, d.pump_type_name].filter(Boolean).join(" · ")}
+                    selected={v.pump_code_name}
+                    onPick={pickModel}
+                  />
+                }
+              />
+              {v.pump_code_name && (
+                <Facts
+                  note="From the catalogue — change the model above to update"
+                  items={[
+                    ["Brand", v.pump_brand],
+                    ["Model size", v.pump_model_size],
+                    ["Design", v.pump_design],
+                    ["Type", v.pump_type_name],
+                    ["Standard", [v.pump_standard, v.pump_standard_no].filter(Boolean).join(" ")],
+                    ["Stages", v.pump_stage],
+                    ["Impeller type", v.pump_impeller_type],
+                    ["Max impeller", v.pump_impeller_max_size && `${v.pump_impeller_max_size} mm`],
+                    ["Max temperature", v.pump_max_temp && `${v.pump_max_temp} °C`],
+                    ["Flange standard", v.pump_flange_con_std],
+                    ["Seal chamber", v.pump_seal_chamber],
+                    ["Oil seal", v.pump_oil_seal],
+                    [
+                      "Suction",
+                      [v.pump_suction_size, v.pump_suction_rating, v.pump_suction_size_id && `ID ${v.pump_suction_size_id} mm`]
+                        .filter(Boolean)
+                        .join(" · "),
+                    ],
+                    [
+                      "Discharge",
+                      [v.pump_discharge_size, v.pump_discharge_rating, v.pump_discharge_size_id && `ID ${v.pump_discharge_size_id} mm`]
+                        .filter(Boolean)
+                        .join(" · "),
+                    ],
+                  ]}
+                />
+              )}
+              <div className={fieldGridClass}>
+                <TextField control={c} name="base_plate" label="Base plate" optional />
+                <TextField control={c} name="base_plate_id" label="Base plate ID" optional />
+              </div>
+            </div>
+            <PhotoField
+              current={photoUrl ?? (pump?.pump_image as string | undefined) ?? null}
+              changed={!!photo}
+              onPick={(f) => {
+                setPhoto(f);
+                setPhotoUrl(URL.createObjectURL(f));
+              }}
+              onClear={() => {
+                setPhoto(null);
+                setPhotoUrl(null);
+              }}
+            />
+          </div>
+        </FormSection>
+      </Card>
+
+      {/* 3 · Application */}
+      <Card id="pe-application">
+        <FormSection
+          first
+          number={3}
+          title="Application"
+          description="What the pump moves and at what conditions."
+          control={c}
+          fields={["media_name", "operating_temperature", "media_density", "media_viscosity", "vapor_pressure", "media_concentration_percentage", "solid_diameter", "solid_percentage"]}
+          required={["media_name", "media_density"]}
+        >
+          <SelectField control={c} name="media_name" label="Media" required options={mediaOptions} onPick={pickMedia} help="Density and viscosity fill in from the media table." />
+          <NumberField control={c} name="operating_temperature" label="Operating temperature" unit="°C" optional />
+          <NumberField control={c} name="media_density" label="Density" required unitName="media_density_unit" unitOptions={units("unit_density")} />
+          <NumberField control={c} name="media_viscosity" label="Viscosity" optional unitName="media_viscosity_unit" unitOptions={units("unit_viscosity")} />
+          <NumberField control={c} name="vapor_pressure" label="Vapor pressure" optional unitName="vapor_pressure_unit" unitOptions={units("unit_pressure")} />
+          <NumberField control={c} name="media_concentration_percentage" label="Concentration" unit="%" optional />
+          {choice("solid_type", "Solid type", "solid_type", { optional: true })}
+          <NumberField control={c} name="solid_diameter" label="Solid diameter" unit="mm" optional />
+          <NumberField control={c} name="solid_percentage" label="Solid percentage" unit="%" optional />
+          <SubHead>Tank</SubHead>
+          <TextField control={c} name="tank_design" label="Tank design" optional />
+          <TextField control={c} name="tank_position" label="Tank position" optional />
+          <TextField control={c} name="tank_pressure" label="Tank pressure" optional />
+        </FormSection>
+      </Card>
+
+      {/* 4 · Performance */}
+      <Card id="pe-performance">
+        <FormSection
+          first
+          number={4}
+          title="Performance"
+          description="Duty point. The curve and the numbers below update when you recalculate."
+          control={c}
+          fields={["pump_speed", "design_flow", "design_head", "design_impeller_dia", "max_temp", CALC_ERROR]}
+          required={["pump_speed", "design_flow", "design_head"]}
+        >
+          <div className="col-span-full grid items-start gap-x-7 gap-y-[18px] xl:grid-cols-[minmax(0,0.85fr)_minmax(0,1.4fr)]">
+            <div className="grid gap-x-5 gap-y-[18px] sm:grid-cols-2 xl:grid-cols-1">
+              <NumberField control={c} name="pump_speed" label="Speed" required unitName="pump_speed_unit" unitOptions={units("unit_speed", ["rpm"])} />
+              <NumberField control={c} name="design_flow" label="Design flow" required unitName="design_flow_unit" unitOptions={flowUnits} />
+              <NumberField control={c} name="design_head" label="Design head" required unitName="design_head_unit" unitOptions={headUnits} />
+              <NumberField control={c} name="design_impeller_dia" label="Impeller Ø" unit="mm" optional help="Leave blank to estimate it from flow and head." />
+              <NumberField control={c} name="max_temp" label="Max temperature" unit="°C" optional />
+            </div>
+            <div className="min-w-0">
+              {calError ? (
+                <p role="alert" className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
+                  {calError}
+                </p>
+              ) : cal ? (
+                <div className={cn("transition-opacity", calcing && "pointer-events-none opacity-50")} aria-busy={calcing}>
+                  <HeadFlowGraph
+                    format={cal.curve_format}
+                    chartData={[
+                      ...cal.desire_imp_curve_data,
+                      ...cal.efficiency_curve_data,
+                      cal.min_flow_point,
+                      cal.max_flow_point,
+                      cal.operation_point,
+                      cal.bep_point,
+                    ]}
+                    scatter={false}
+                    isLoading={false}
+                    isError={false}
+                    recommendedRange={cal.recommended_range}
+                  />
+                </div>
+              ) : (
+                <div
+                  aria-busy={calcing}
+                  className="flex h-64 flex-col items-center justify-center gap-2 rounded-lg border border-dashed border-border/70 px-6 text-center text-sm text-muted-foreground"
+                >
+                  {calcing ? (
+                    <>
+                      <Loader2 className="h-6 w-6 animate-spin" />
+                      Calculating the curve…
+                    </>
+                  ) : (
+                    <>
+                      <Calculator className="h-6 w-6" />
+                      Fill in speed, flow, head and media, then press Calculate to see the curve.
+                    </>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+
+          <CalcBanner
+            stale={stale}
+            done={hasResults}
+            pending={calcing}
+            onRun={recalculate}
+          />
+
+          <SubHead>Calculated from the factory curve</SubHead>
+          <NumberField control={c} name="pump_efficiency" label="Efficiency" auto unitName="pump_efficiency_unit" unitOptions={units("unit_efficiency")} />
+          <NumberField control={c} name="shut_off_head" label="Shut-off head" auto unitName="shut_off_head_unit" unitOptions={headUnits} />
+          <NumberField control={c} name="npshr" label="NPSHr" auto unitName="npshr_unit" unitOptions={units("unit_npshr", ["m"])} />
+          <NumberField control={c} name="hyd_power" label="Hydraulic power" auto unitName="hyd_power_unit" unitOptions={units("unit_power")} />
+          <NumberField control={c} name="power_required_cal" label="Power required" auto unitName="power_required_cal_unit" unitOptions={units("unit_power")} />
+          <NumberField control={c} name="power_bep_flow" label="Power at BEP" auto unitName="power_bep_flow_unit" unitOptions={units("unit_power")} />
+          <NumberField control={c} name="bep_flow" label="BEP flow" auto unitName="bep_flow_unit" unitOptions={flowUnits} />
+          <NumberField control={c} name="bep_head" label="BEP head" auto unitName="bep_head_unit" unitOptions={headUnits} />
+          <NumberField control={c} name="min_flow" label="Min flow" auto unitName="min_flow_unit" unitOptions={flowUnits} />
+          <NumberField control={c} name="min_head" label="Min head" auto unitName="min_head_unit" unitOptions={headUnits} />
+          <NumberField control={c} name="max_flow" label="Max flow" auto unitName="max_flow_unit" unitOptions={flowUnits} />
+          <NumberField control={c} name="max_head" label="Max head" auto unitName="max_head_unit" unitOptions={headUnits} />
+          <NumberField control={c} name="power_min_flow" label="Power at min flow" auto unitName="power_min_flow_unit" unitOptions={units("unit_power")} />
+          <NumberField control={c} name="power_max_flow" label="Power at max flow" auto unitName="power_max_flow_unit" unitOptions={units("unit_power")} />
+        </FormSection>
+      </Card>
+
+      {/* 5 · Materials */}
+      <Card id="pe-materials">
+        <FormSection first number={5} title="Materials" description="Pick a set to fill everything at once, then adjust single parts if needed.">
+          <Chosen
+            form={form}
+            name="mat_code_name"
+            label="Material set"
+            title={v.mat_code_name}
+            sub={[v.pump_mat_code, v.pump_type_mat].filter(Boolean).join(" · ")}
+            empty="No set picked — fill the parts below by hand"
+            picker={
+              <CataloguePicker
+                title="Find material set"
+                description="Material sets from Material Data."
+                items={(matQuery.data ?? []) as PumpMatLOVResponse[]}
+                getKey={(d) => d.mat_lov_id ?? d.mat_code_name ?? ""}
+                getTitle={(d) => d.mat_code_name || ""}
+                getSub={(d) => [d.pump_mat_code, d.pump_type_mat, d.casing_mat, d.impeller_mat].filter(Boolean).join(" · ")}
+                selected={v.mat_code_name}
+                onPick={pickMaterial}
+              />
+            }
+          />
+          <TextField control={c} name="casing_mat" label="Casing" optional />
+          <TextField control={c} name="impeller_mat" label="Impeller" optional />
+          <TextField control={c} name="casing_cover_mat" label="Casing cover" optional />
+          <TextField control={c} name="liner_mat" label="Liner" optional />
+          <TextField control={c} name="pump_base_mat" label="Base" optional />
+          <TextField control={c} name="pump_head_mat" label="Pump head" optional />
+          <TextField control={c} name="pump_head_cover_mat" label="Pump head cover" optional />
+          <TextField control={c} name="stage_casing_diffuser_mat" label="Stage casing / diffuser" optional />
+        </FormSection>
+      </Card>
+
+      {/* 6 · Motor & coupling */}
+      <Card id="pe-motor">
+        <FormSection
+          first
+          number={6}
+          title="Motor & coupling"
+          control={c}
+          fields={["motor_speed", "motor_rated", "motor_factor", "motor_efficiency", "motor_rated_current", "voltage"]}
+        >
+          <Chosen
+            form={form}
+            name="motor_code_name"
+            label="Motor"
+            title={v.motor_code_name}
+            sub={[
+              v.motor_rated && `${v.motor_rated} ${v.motor_rated_unit ?? ""}`.trim(),
+              v.motor_speed && `${v.motor_speed} ${v.motor_speed_unit ?? ""}`.trim(),
+              v.motor_ie,
+            ].filter(Boolean).join(" · ")}
+            empty="No motor picked — fill the details below by hand"
+            picker={
+              <CataloguePicker
+                title="Find motor"
+                description="Motors from Motor Data."
+                items={(motorQuery.data ?? []) as MotorDetailLOVResponse[]}
+                getKey={(d) => d.motor_lov_id ?? d.motor_code_name ?? ""}
+                getTitle={(d) => d.motor_code_name || d.motor_model || ""}
+                getSub={(d) =>
+                  [d.motor_brand, d.motor_rated && `${d.motor_rated} ${d.motor_rated_unit ?? ""}`, d.motor_ie].filter(Boolean).join(" · ")
+                }
+                selected={v.motor_code_name}
+                onPick={pickMotor}
+              />
+            }
+          />
+          <TextField control={c} name="motor_brand" label="Brand" optional />
+          <TextField control={c} name="motor_model" label="Model" optional />
+          <TextField control={c} name="motor_serial_no" label="Serial no." optional />
+          <NumberField control={c} name="motor_rated" label="Rated power" optional unitName="motor_rated_unit" unitOptions={units("unit_power")} />
+          <NumberField control={c} name="motor_speed" label="Speed" optional unitName="motor_speed_unit" unitOptions={units("unit_speed", ["rpm"])} />
+          <NumberField control={c} name="voltage" label="Voltage" optional unitName="voltage_unit" unitOptions={units("unit_voltage", ["V", "kV"])} />
+          <NumberField control={c} name="motor_rated_current" label="Rated current" optional unitName="motor_rated_current_unit" unitOptions={units("unit_current", ["A"])} />
+          <NumberField control={c} name="motor_efficiency" label="Efficiency" optional unitName="motor_efficiency_unit" unitOptions={units("unit_efficiency")} />
+          <NumberField control={c} name="motor_factor" label="Power factor" optional />
+          <TextField control={c} name="motor_ie" label="IE class" optional />
+          <TextField control={c} name="motor_standard" label="Standard" optional />
+          <TextField control={c} name="motor_drive" label="Drive" optional />
+          <TextField control={c} name="motor_phase" label="Phase" optional />
+          <TextField control={c} name="motor_connection" label="Connection" optional />
+          <TextField control={c} name="suggest_motor" label="Suggested motor" optional />
+          <SubHead>Coupling</SubHead>
+          {choice("coup_type", "Coupling type", "coup_type", { optional: true })}
+        </FormSection>
+      </Card>
+
+      {/* 7 · Mechanical seal */}
+      <Card id="pe-seal">
+        <FormSection first number={7} title="Mechanical seal" control={c} fields={["mech_size", "mech_main_pre", "mech_main_temp"]}>
+          <Chosen
+            form={form}
+            name="shaft_seal_code_name"
+            label="Shaft seal"
+            title={v.shaft_seal_code_name}
+            sub={[v.shaft_seal_brand, v.shaft_seal_design, v.shaft_seal_material].filter(Boolean).join(" · ")}
+            empty="No seal picked — fill the details below by hand"
+            picker={
+              <CataloguePicker
+                title="Find shaft seal"
+                description="Seals from Shaft Seal Data."
+                items={(sealQuery.data ?? []) as PumpShaftSealLOVResponse[]}
+                getKey={(d) => d.shaft_seal_lov_id ?? d.shaft_seal_code_name ?? ""}
+                getTitle={(d) => d.shaft_seal_code_name || d.shaft_seal_model || ""}
+                getSub={(d) => [d.shaft_seal_brand, d.shaft_seal_design, d.shaft_seal_material].filter(Boolean).join(" · ")}
+                selected={v.shaft_seal_code_name}
+                onPick={pickSeal}
+              />
+            }
+          />
+          <TextField control={c} name="shaft_seal_brand" label="Brand" optional />
+          <TextField control={c} name="shaft_seal_model" label="Model" optional />
+          <TextField control={c} name="shaft_seal_design" label="Design" optional />
+          <TextField control={c} name="shaft_seal_material" label="Material" optional />
+          <TextField control={c} name="mechanical_seal_api_plan" label="API plan" optional />
+          <TextField control={c} name="seal_cham" label="Seal chamber" optional />
+          <NumberField control={c} name="mech_size" label="Size" optional unitName="mech_size_unit" unitOptions={sizeUnits} />
+          <NumberField control={c} name="mech_main_pre" label="Main pressure" optional unitName="mech_main_pre_unit" unitOptions={units("unit_pressure")} />
+          <NumberField control={c} name="mech_main_temp" label="Seal temperature" unit="°C" optional />
+        </FormSection>
+      </Card>
+
+      {/* 8 · Flanges & piping */}
+      <Card id="pe-flanges">
+        <FormSection
+          first
+          number={8}
+          title="Flanges & piping"
+          description="Pipe ID and the fittings feed the velocity calculation."
+          control={c}
+          fields={["suction_pipe_id", "suction_pipe_length", "suction_head", "discharge_pipe_id", "discharge_pipe_length_h", "discharge_pipe_length_v"]}
+        >
+          {choice("flang_con_std", "Flange standard", "pump_flang_con_std", { optional: true })}
+          <SubHead>Suction</SubHead>
+          {choice("pump_suction_size", "Flange size", "pump_flange_size", { optional: true })}
+          {choice("pump_suction_rating", "Rating", "pump_flange_rating", { optional: true })}
+          {choice("suction_pipe_size", "Pipe size", "pipe_size", { optional: true })}
+          {choice("suction_pipe_sch", "Pipe SCH", "pump_flange_pipe_sch", { optional: true })}
+          <NumberField control={c} name="suction_pipe_id" label="Pipe ID" optional unitName="suction_pipe_id_unit" unitOptions={sizeUnits} />
+          <NumberField control={c} name="suction_pipe_length" label="Pipe length" optional unitName="suction_pipe_length_unit" unitOptions={lenUnits} />
+          <NumberField control={c} name="suction_head" label="Suction head" optional unitName="suction_head_unit" unitOptions={headUnits} />
+          <NumberField control={c} name="suction_elbow" label="Elbows" optional />
+          <NumberField control={c} name="suction_tee" label="Tees" optional />
+          <NumberField control={c} name="suction_reducer" label="Reducers" optional />
+          <NumberField control={c} name="suction_valve" label="Valves" optional />
+          <NumberField control={c} name="suction_y_strainer" label="Y-strainers" optional />
+          <TextField control={c} name="suction_other" label="Other fittings" optional />
+          <NumberField control={c} name="suction_equi_length" label="Equivalent length" auto unit="m" />
+          <NumberField control={c} name="suction_velo" label="Velocity" auto unitName="suction_velo_unit" unitOptions={units("unit_velocity", ["m/s"])} />
+          <SubHead>Discharge</SubHead>
+          {choice("pump_discharge_size", "Flange size", "pump_flange_size", { optional: true })}
+          {choice("pump_discharge_rating", "Rating", "pump_flange_rating", { optional: true })}
+          {choice("discharge_pipe_size", "Pipe size", "pipe_size", { optional: true })}
+          {choice("discharge_pipe_sch", "Pipe SCH", "pump_flange_pipe_sch", { optional: true })}
+          <NumberField control={c} name="discharge_pipe_id" label="Pipe ID" optional unitName="discharge_pipe_id_unit" unitOptions={sizeUnits} />
+          <NumberField control={c} name="discharge_pipe_length_h" label="Horizontal length" optional unitName="discharge_pipe_length_h_unit" unitOptions={lenUnits} />
+          <NumberField control={c} name="discharge_pipe_length_v" label="Vertical length" optional unitName="discharge_pipe_length_v_unit" unitOptions={lenUnits} />
+          <NumberField control={c} name="discharge_head" label="Discharge head" optional unit="m" />
+          <NumberField control={c} name="discharge_elbow" label="Elbows" optional />
+          <NumberField control={c} name="discharge_tee" label="Tees" optional />
+          <NumberField control={c} name="discharge_reducer" label="Reducers" optional />
+          <NumberField control={c} name="discharge_valve" label="Valves" optional />
+          <NumberField control={c} name="discharge_y_strainer" label="Y-strainers" optional />
+          <TextField control={c} name="discharge_other" label="Other fittings" optional />
+          <NumberField control={c} name="discharge_equi_length" label="Equivalent length" auto unit="m" />
+          <NumberField control={c} name="discharge_velo" label="Velocity" auto unitName="discharge_velo_unit" unitOptions={units("unit_velocity", ["m/s"])} />
+        </FormSection>
+      </Card>
+
+      {/* 9 · Bearings */}
+      <Card id="pe-bearings">
+        <FormSection first number={9} title="Bearings">
+          <TextField control={c} name="bearing_de_one" label="Bearing DE 1" optional />
+          <TextField control={c} name="bearing_de_two" label="Bearing DE 2" optional />
+          <TextField control={c} name="bearing_nde_one" label="Bearing NDE 1" optional />
+          <TextField control={c} name="bearing_nde_two" label="Bearing NDE 2" optional />
+          {choice("rotation_de", "Rotation (DE)", "rotation_de", { optional: true })}
+          {choice("oil_seal", "Oil seal", "oil_seal", { optional: true })}
+          {choice("bearing_lubric_type", "Lubrication", "lubric_type", { optional: true })}
+          {choice("bearing_lubric_brand", "Lubricant brand", "lubric_brand", { optional: true })}
+          {choice("bearing_lubric_no", "Lubricant no.", "lubric_no", { optional: true })}
+          <TextField control={c} name="bearing_last_chg_dt" label="Last bearing change" optional type="date" />
+        </FormSection>
+      </Card>
+    </EditPage>
+  );
+}
+
+/* ------------------------------------------------------------------ building blocks */
+
+function Card({ id, children }: { id: string; children: React.ReactNode }) {
+  return (
+    <div
+      id={id}
+      className="scroll-mt-28 rounded-xl border border-border/70 bg-card shadow-[0_1px_2px_rgba(15,23,42,0.04)]"
+    >
+      {children}
+    </div>
+  );
+}
+
+function SubHead({ children }: { children: React.ReactNode }) {
+  return (
+    <div className="col-span-full mt-1 flex items-center gap-2.5 text-xs font-bold uppercase tracking-wide text-muted-foreground">
+      {children}
+      <span className="h-px flex-1 bg-border/50" />
+    </div>
+  );
+}
+
+/** Read-only values filled in by a catalogue pick. */
+function Facts({ items, note }: { items: [string, string | undefined | null | false][]; note: string }) {
+  return (
+    <div className="col-span-full rounded-lg bg-muted/40 px-3.5 py-3">
+      <div className="mb-2.5 flex items-center gap-1.5 text-xs text-muted-foreground">
+        <Lock className="h-3.5 w-3.5" />
+        {note}
+      </div>
+      <dl className="grid grid-cols-2 gap-x-5 gap-y-2.5 lg:grid-cols-4">
+        {items.map(([label, value]) => (
+          <div key={label} className="min-w-0">
+            <dt className="text-xs text-muted-foreground">{label}</dt>
+            <dd className="mt-0.5 break-words text-sm text-foreground">
+              {value ? value : <span className="text-muted-foreground/60">—</span>}
+            </dd>
+          </div>
+        ))}
+      </dl>
+    </div>
+  );
+}
+
+/** The current catalogue choice as a card, with the picker button. Shows the field's error. */
+function Chosen({
+  form,
+  name,
+  label,
+  required,
+  title,
+  sub,
+  empty,
+  picker,
+}: {
+  form: UseFormReturn<PumpForm>;
+  name: Key;
+  label: string;
+  required?: boolean;
+  title?: string;
+  sub?: string;
+  empty: string;
+  picker: React.ReactNode;
+}) {
+  return (
+    <FormField
+      control={form.control}
+      name={name}
+      render={({ field, fieldState }) => (
+        <FormItem className="col-span-full min-w-0 space-y-1.5">
+          <span className="flex items-center gap-1 text-[13px] font-medium leading-[18px] text-foreground">
+            {label}
+            {required && (
+              <span aria-hidden="true" className="text-destructive">
+                *
+              </span>
+            )}
+          </span>
+          <div
+            className={cn(
+              "flex items-center gap-3 rounded-lg border bg-card px-3 py-2.5",
+              fieldState.error ? "border-destructive" : "border-border/70",
+            )}
+          >
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
+              <BookOpen className="h-[18px] w-[18px]" />
+            </span>
+            {/* focus target for the error summary */}
+            <input ref={field.ref} readOnly tabIndex={-1} aria-hidden className="sr-only" value={(field.value as string) ?? ""} />
+            <div className="min-w-0 flex-1">
+              {title ? (
+                <>
+                  <div className="truncate text-sm font-semibold text-foreground">{title}</div>
+                  {sub && <div className="truncate text-xs text-muted-foreground">{sub}</div>}
+                </>
+              ) : (
+                <div className="text-sm text-muted-foreground">{empty}</div>
+              )}
+            </div>
+            {picker}
+          </div>
+          <FormMessage className="text-xs" />
+        </FormItem>
+      )}
+    />
+  );
+}
+
+/** Side sheet: search a catalogue list and pick one entry. */
+function CataloguePicker<T>({
+  title,
+  description,
+  items,
+  getKey,
+  getTitle,
+  getSub,
+  selected,
+  onPick,
+}: {
+  title: string;
+  description: string;
+  items: T[];
+  getKey: (d: T) => string;
+  getTitle: (d: T) => string;
+  getSub: (d: T) => string;
+  selected?: string;
+  onPick: (d: T) => void;
+}) {
+  const [query, setQuery] = React.useState("");
+  const list = React.useMemo(() => {
+    const q = query.trim().toLowerCase();
+    const rows = items.filter((d) => getTitle(d));
+    return q ? rows.filter((d) => `${getTitle(d)} ${getSub(d)}`.toLowerCase().includes(q)) : rows;
+  }, [items, query, getTitle, getSub]);
+
+  return (
+    <Sheet onOpenChange={(open) => !open && setQuery("")}>
+      <SheetTrigger asChild>
+        <Button type="button" variant="outline" className="h-10 shrink-0 gap-1.5 bg-card xl:h-9">
+          <Search className="h-4 w-4" /> {selected ? "Change" : "Find"}
+        </Button>
+      </SheetTrigger>
+      <SheetContent side="right" className="flex w-full flex-col sm:max-w-md" style={{ zIndex: 1000 }}>
+        <SheetHeader>
+          <SheetTitle>{title}</SheetTitle>
+          <SheetDescription>{description}</SheetDescription>
+        </SheetHeader>
+        <div className="relative py-4">
+          <Search className="pointer-events-none absolute left-2.5 top-[26px] h-4 w-4 text-muted-foreground" />
+          <Input
+            autoFocus
+            type="search"
+            aria-label={title}
+            placeholder="Search…"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            className="h-10 pl-8"
+          />
+        </div>
+        <p className="pb-2 text-xs text-muted-foreground">{list.length} found</p>
+        <div role="listbox" aria-label={title} className="-mx-1 flex-1 space-y-1.5 overflow-y-auto px-1">
+          {list.length === 0 && (
+            <p className="py-8 text-center text-sm text-muted-foreground">
+              {items.length ? `Nothing matches “${query}”.` : "The list is empty."}
+            </p>
+          )}
+          {list.map((d) => {
+            const active = !!selected && (getKey(d) === selected || getTitle(d) === selected);
+            return (
+              <SheetClose asChild key={getKey(d)}>
+                <button
+                  type="button"
+                  role="option"
+                  aria-selected={active}
+                  onClick={() => onPick(d)}
+                  className={cn(
+                    "w-full rounded-lg border px-3 py-2.5 text-left transition-colors",
+                    active ? "border-primary bg-primary/10" : "border-border/70 bg-card hover:border-primary/40 hover:bg-muted/40",
+                  )}
+                >
+                  <div className="text-sm font-semibold text-foreground">{getTitle(d)}</div>
+                  {getSub(d) && <div className="mt-0.5 text-xs text-muted-foreground">{getSub(d)}</div>}
+                </button>
+              </SheetClose>
+            );
+          })}
+        </div>
+        <SheetFooter className="pt-3">
+          <SheetClose asChild>
+            <Button type="button" variant="outline">
+              Close
+            </Button>
+          </SheetClose>
+        </SheetFooter>
+      </SheetContent>
+    </Sheet>
+  );
+}
+
+function PhotoField({
+  current,
+  changed,
+  onPick,
+  onClear,
+}: {
+  current: string | null;
+  changed: boolean;
+  onPick: (f: File) => void;
+  onClear: () => void;
+}) {
+  const inputRef = React.useRef<HTMLInputElement>(null);
+  const [error, setError] = React.useState<string | null>(null);
+  return (
+    <div className="min-w-0 space-y-1.5">
+      <span className="flex items-center gap-1 text-[13px] font-medium leading-[18px] text-foreground">
+        Pump photo <span className="text-xs font-normal text-muted-foreground">(optional)</span>
+      </span>
+      <div className="relative flex h-52 items-center justify-center overflow-hidden rounded-lg border border-border/70 bg-white">
+        {current ? (
+          <img src={current} alt="Pump photo" className="max-h-full max-w-full object-contain" />
+        ) : (
+          <div className="flex flex-col items-center gap-1.5 text-sm text-muted-foreground">
+            <ImageUp className="h-6 w-6" />
+            No photo yet
+          </div>
+        )}
+        <div className="absolute inset-x-2 bottom-2 flex gap-1.5">
+          <Button
+            type="button"
+            variant="outline"
+            className="h-9 flex-1 gap-1.5 bg-white/95"
+            onClick={() => inputRef.current?.click()}
+          >
+            <ImageUp className="h-4 w-4" /> {current ? "Replace" : "Upload"}
+          </Button>
+          {changed && (
+            <Button type="button" variant="outline" size="icon" aria-label="Undo photo change" className="h-9 w-9 bg-white/95" onClick={onClear}>
+              <X className="h-4 w-4" />
+            </Button>
+          )}
+        </div>
+      </div>
+      <input
+        ref={inputRef}
+        type="file"
+        accept="image/png,image/jpeg,image/webp"
+        className="sr-only"
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          e.target.value = "";
+          if (!f) return;
+          if (f.size > 5 * 1024 * 1024) {
+            setError("Photo is larger than 5 MB.");
+            return;
+          }
+          setError(null);
+          onPick(f);
+        }}
+      />
+      {error ? (
+        <p className="text-xs text-destructive">{error}</p>
+      ) : (
+        <p className="text-xs text-muted-foreground">
+          {changed ? "New photo — uploads when you save." : "JPG or PNG, up to 5 MB"}
+        </p>
+      )}
+    </div>
+  );
+}
+
+function CalcBanner({ stale, done, pending, onRun }: { stale: boolean; done: boolean; pending: boolean; onRun: () => void }) {
+  const button = (
+    <Button type="button" onClick={onRun} disabled={pending} className="h-10 gap-2 xl:h-9">
+      <Calculator className="h-4 w-4" />
+      {pending ? "Calculating…" : done ? "Recalculate" : "Calculate"}
+    </Button>
+  );
+  if (stale)
+    return (
+      <div role="status" className="col-span-full flex flex-wrap items-center gap-3 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2.5 text-[13px] text-amber-900">
+        <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600" />
+        <span className="min-w-[200px] flex-1">The duty point changed since the last calculation — the results below are out of date.</span>
+        {button}
+      </div>
+    );
+  return (
+    <div className="col-span-full flex flex-wrap items-center gap-3 rounded-lg bg-muted/40 px-3 py-2.5 text-[13px] text-muted-foreground">
+      <span className="min-w-[200px] flex-1">
+        {done ? "Results match the duty point above." : "Not calculated yet — the numbers below fill in when you calculate."}
+      </span>
+      {button}
+    </div>
   );
 }
