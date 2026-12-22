@@ -5,6 +5,7 @@ from users.api import UserProfileController, CompaniesController, CustomerContro
 from pump_data.api import ListOfValuesController
 from factory_curve.api import FactoryCurveController
 from engineer.api import ReportController, MarsController
+from core.pec_proxy import PECProxyController
 
 api = NinjaExtraAPI(title="K-Monitoring API", version="1.0.0")
 
@@ -16,6 +17,7 @@ api.register_controllers(
     FactoryCurveController,
     ReportController,
     MarsController,
-    CustomerController  
+    CustomerController,
+    PECProxyController,
 )
 api.register_controllers(NinjaJWTDefaultController)

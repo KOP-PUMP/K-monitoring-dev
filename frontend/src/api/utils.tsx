@@ -1,10 +1,9 @@
-import axios from "axios";
+import axios, { AxiosRequestConfig } from "axios";
 import AuthService from "@/lib/auth";
 
 // Get the base URL for the API from environment variables
 const MARS_API_BASE_URL = import.meta.env.VITE_MARS_API_BASE_URL as string;
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL as string;
-const API_PEC_URL = import.meta.env.VITE_API_PEC_URL as string;
 const API_PUBLIC_PROVINCE_URL = import.meta.env
   .VITE_PUBLIC_API_PROVINCE_URL as string;
 const API_BASE_LOCAL_URL = import.meta.env.VITE_API_BASE_LOCAL_URL as string;
@@ -39,10 +38,20 @@ export const axiosInstanceMars = axios.create({
   timeout: 20000, // Set timeout to 20 seconds for API calls
 })
 
-export const axiosInstancePEC = axios.create({
-  baseURL: API_PEC_URL, // Base URL for all API requests
-  timeout: 20000, // Set timeout to 20 seconds for API calls
-});
+/**
+ * PEC system calls go through our backend (/api/pec/...), not straight to pecsystem.net:
+ * PEC allows no cross-site calls from k-monitor.com (CORS), and the backend caches the
+ * big model list. Same login token and token refresh as every other API call.
+ */
+const PEC_TIMEOUT = 25000;
+export const axiosInstancePEC = {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- PEC answers are untyped, as before
+  get: <T = any>(url: string, config?: AxiosRequestConfig) =>
+    axiosInstance.get<T>(`/pec${url}`, { timeout: PEC_TIMEOUT, ...config }),
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  post: <T = any>(url: string, data?: unknown, config?: AxiosRequestConfig) =>
+    axiosInstance.post<T>(`/pec${url}`, data, { timeout: PEC_TIMEOUT, ...config }),
+};
 
 export const axiosInstanceProvince = axios.create({
   baseURL: API_PUBLIC_PROVINCE_URL,
