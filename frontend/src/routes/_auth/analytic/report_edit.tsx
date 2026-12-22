@@ -1892,7 +1892,7 @@ function ReportEdit() {
                           },
                         ]}
                       />
-                      <div className="w-full flex md:flex-row flex-col gap-4 py-4 lg:col-span-2">
+                      <div className="col-span-full flex flex-col gap-4 py-2 lg:flex-row [&>div]:min-w-0 [&>div]:flex-1">
                       <Table className="border-r">
                         <TableHeader>
                           <TableRow className="border border-none hover:bg-transparent">
@@ -2390,9 +2390,10 @@ function ReportEdit() {
                         </TableBody>
                       </Table>
                       </div>
+                      <div className="col-span-full grid gap-x-5 gap-y-[18px] md:grid-cols-2">
                       <StackedTextField
                         control={engineerReportCheckResultForm.control}
-                        label="Pump Suggest"
+                        label="Pump Velocity Suggest"
                         fields={[
                           {
                             name: "v_pump_suggest",
@@ -2405,7 +2406,7 @@ function ReportEdit() {
                       />
                       <StackedTextField
                         control={engineerReportCheckResultForm.control}
-                        label="Motor Suggest"
+                        label="Motor Velocity Suggest"
                         fields={[
                           {
                             name: "v_motor_suggest",
@@ -2418,7 +2419,7 @@ function ReportEdit() {
                       />
                       <StackedTextField
                         control={engineerReportCheckResultForm.control}
-                        label="Pump Suggest"
+                        label="Pump Acceleration Suggest"
                         fields={[
                           {
                             name: "a_pump_suggest",
@@ -2442,6 +2443,7 @@ function ReportEdit() {
                           { name: "a_motor_remark", placeholder: "Remark" },
                         ]}
                       />
+                      </div>
                     </MeasurementGrid>
                   </ReportSection>
                 </div>
