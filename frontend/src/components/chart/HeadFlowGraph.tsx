@@ -264,7 +264,7 @@ export const HeadFlowGraph = ({
                               fontWeight="bold"
                               textAnchor="start"
                             >
-                              {`${eff}%`}
+                              {String(eff).includes("%") ? eff : `${eff}%`}
                             </text>
                           );
                         }

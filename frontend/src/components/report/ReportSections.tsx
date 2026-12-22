@@ -88,7 +88,7 @@ export function ReportSectionNav({ sections }: { sections: { id: string; label: 
   return (
     <nav
       aria-label="Report sections"
-      className="sticky top-0 z-20 -mx-1 flex gap-2 overflow-x-auto bg-background/95 px-1 py-3 backdrop-blur supports-[backdrop-filter]:bg-white/80"
+      className="sticky top-0 z-20 -mx-1 flex flex-wrap gap-2 bg-background/95 px-1 py-3 backdrop-blur supports-[backdrop-filter]:bg-white/80"
     >
       {sections.map((s, i) => {
         const isActive = active === s.id;

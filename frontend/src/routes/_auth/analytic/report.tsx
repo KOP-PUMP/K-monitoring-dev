@@ -408,7 +408,7 @@ function TotalReport() {
   const userData = localstorage !== null ? JSON.parse(localstorage) : null;
   const createMutation = useCreateEngineerReportCheck();
   const deleteReportCheckMutation = useDeleteEngineerReportCheck();
-  const { id } = useSearch({ from: "/_auth/analytic/report" });
+  const { id, start } = useSearch({ from: "/_auth/analytic/report" });
   const { data: dashboardStats } = useGetDashboardStats();
   const [openFileAction, setOpenFileAction] = useState(false);
   const [reportFileID, setReportFileID] = useState<string | null>(null);
@@ -697,7 +697,8 @@ function TotalReport() {
           {/* <Link to="/analytic/report_edit" search={{ id: id }}>
             <Button>Create Report</Button>
           </Link> */}
-          <Sheet>
+          {/* ?start=true (e.g. "Start maintenance" on Pump Detail) opens this panel straight away */}
+          <Sheet defaultOpen={!!start}>
             <SheetTrigger>
               <Button>Maintenance Start</Button>
             </SheetTrigger>
@@ -905,7 +906,7 @@ function TotalReport() {
 
 export const Route = createFileRoute("/_auth/analytic/report")({
   component: TotalReport,
-  validateSearch: (search: { id: string }) => {
-    return { id: search.id || null };
+  validateSearch: (search: { id: string; start?: boolean }): { id: string | null; start?: boolean } => {
+    return { id: search.id || null, ...(search.start ? { start: true } : {}) };
   },
 });

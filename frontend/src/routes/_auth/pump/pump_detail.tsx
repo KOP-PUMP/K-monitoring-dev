@@ -1,1545 +1,616 @@
-import { createFileRoute } from "@tanstack/react-router";
-import { useSearch } from "@tanstack/react-router";
-import { Input } from "@/components/ui/input";
-import { Link } from "@tanstack/react-router";
-import { HeadFlowGraph } from "@/components/chart/HeadFlowGraph";
-import {
-  Card,
-  CardHeader,
-  CardTitle,
-  CardContent,
-  CardFooter,
-} from "@/components/ui/card";
+import * as React from "react";
+import { createFileRoute, Link, useSearch } from "@tanstack/react-router";
+import { ArrowLeft, Building2, FileText, Gauge, MapPin, Pencil, Wrench } from "lucide-react";
+
 import { Button } from "@/components/ui/button";
-import { ChevronDown, Gauge, Pencil } from "lucide-react";
-import pumpImage from "/pump_img/36 125X100-400 C34 XXD.png";
-import {
-  Collapsible,
-  CollapsibleContent,
-  CollapsibleTrigger,
-} from "@/components/ui/collapsible";
+import { HeadFlowGraph } from "@/components/chart/HeadFlowGraph";
+import { PumpStatusBadge } from "@/components/table/PumpStatusBadge";
+import { FormSkeleton } from "@/components/common/FormLoader";
+import { ReportSectionNav } from "@/components/report/ReportSections";
 import { useGetPumpDetail } from "@/hook/pump/pump";
-import { useEffect, useState } from "react";
 import { useGetCalPumpData } from "@/hook/factory_curve/factory_curve";
+import { useGetEngineerReportCheck } from "@/hook/engineer/engineer";
+import { cn } from "@/lib/utils";
+import pumpImage from "/pump_img/36 125X100-400 C34 XXD.png";
 
-const PumpDetail = () => {
+/* eslint-disable @typescript-eslint/no-explicit-any */
+
+type Pump = Record<string, any>;
+
+/* ------------------------------------------------------------------ value helpers */
+
+/** Empty, or the "-" placeholder some records use. */
+const isEmpty = (v: unknown) => v === null || v === undefined || ["", "-", "—"].includes(String(v).trim());
+
+/** Nicer unit text: m3/h → m³/h, kg/m3 → kg/m³. */
+const unitText = (u?: string | null) => (u ? u.replace(/m3/g, "m³").replace(/m2/g, "m²") : "");
+
+/** Thousands separators for plain numbers (1450 → 1,450); anything else unchanged. */
+function num(v: unknown) {
+  const s = String(v ?? "").trim();
+  if (!/^-?\d+(\.\d+)?$/.test(s)) return s;
+  const [i, d] = s.split(".");
+  return Number(i).toLocaleString("en-US") + (d ? `.${d}` : "");
+}
+
+function dateText(v?: string | null) {
+  if (!v) return "";
+  const d = new Date(v);
+  return Number.isNaN(d.getTime())
+    ? v
+    : d.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
+}
+
+function timeAgo(v: string) {
+  const d = new Date(v);
+  if (Number.isNaN(d.getTime())) return v;
+  const days = Math.round((Date.now() - d.getTime()) / 86_400_000);
+  const rtf = new Intl.RelativeTimeFormat("en", { numeric: "auto" });
+  if (Math.abs(days) < 1) return "today";
+  if (Math.abs(days) < 30) return rtf.format(-days, "day");
+  if (Math.abs(days) < 365) return rtf.format(-Math.round(days / 30), "month");
+  return rtf.format(-Math.round(days / 365), "year");
+}
+
+/* ------------------------------------------------------------------ field definitions */
+
+type Field = {
+  label: string;
+  /** Value from the pump record (string), or computed. */
+  value: (p: Pump) => React.ReactNode | string | null | undefined;
+  span?: 1 | 2;
+};
+
+/** Value with its unit, e.g. "1,450 rpm". */
+const withUnit =
+  (key: string, unitKey?: string, fixedUnit?: string) =>
+  (p: Pump) =>
+    isEmpty(p[key]) ? null : `${num(p[key])} ${fixedUnit ?? unitText(unitKey ? p[unitKey] : "")}`.trim();
+const text = (key: string) => (p: Pump) => (isEmpty(p[key]) ? null : String(p[key]));
+const twoLines = (a: string, b: string, extra?: (p: Pump) => string | null) => (p: Pump) =>
+  isEmpty(p[a]) && isEmpty(p[b]) ? null : (
+    <>
+      {p[a] || p[b]}
+      {!isEmpty(p[a]) && !isEmpty(p[b]) && <span className="block text-[13px] text-muted-foreground">{p[b]}{extra?.(p) ? ` · ${extra(p)}` : ""}</span>}
+    </>
+  );
+
+const SECTIONS: { id: string; title: string; nav: string; fields: Field[] }[] = [
+  {
+    id: "pd-general",
+    title: "General",
+    nav: "General",
+    fields: [
+      { label: "Code name", value: text("pump_code_name") },
+      { label: "Brand", value: text("pump_brand") },
+      { label: "Model", value: text("pump_model") },
+      { label: "Model size", value: text("pump_model_size") },
+      { label: "Design", value: text("pump_design") },
+      { label: "Type", value: text("pump_type_name") },
+      {
+        label: "Standard",
+        value: (p) => [p.pump_standard, p.pump_standard_no].filter((x) => !isEmpty(x)).join(" ") || null,
+      },
+      { label: "Stages", value: text("pump_stage") },
+      { label: "Base plate", value: text("base_plate") },
+      { label: "Flange standard", value: text("pump_flange_con_std") },
+      { label: "Tag no.", value: text("tag_no") },
+      { label: "Serial no.", value: text("serial_no") },
+      { label: "Location", value: text("location") },
+      { label: "Company", value: twoLines("company_name_en", "company_name_th", (p) => p.company_code || null), span: 2 },
+      { label: "Address", value: twoLines("address_en", "address_th"), span: 2 },
+      { label: "Customer PO", value: text("doc_customer") },
+      { label: "Document no.", value: text("doc_no") },
+      { label: "Document date", value: (p) => (isEmpty(p.doc_date) ? null : dateText(p.doc_date)) },
+    ],
+  },
+  { id: "pd-performance", title: "Performance", nav: "Performance", fields: [] },
+  {
+    id: "pd-application",
+    title: "Application",
+    nav: "Application",
+    fields: [
+      { label: "Media", value: text("media_name") },
+      { label: "Operating temperature", value: withUnit("operating_temperature", undefined, "°C") },
+      { label: "Density", value: withUnit("media_density", "media_density_unit") },
+      { label: "Viscosity", value: withUnit("media_viscosity", "media_viscosity_unit") },
+      { label: "Vapor pressure", value: withUnit("vapor_pressure", "vapor_pressure_unit") },
+      { label: "Concentration", value: withUnit("media_concentration_percentage", undefined, "%") },
+      { label: "Solid type", value: text("solid_type") },
+      { label: "Solid diameter", value: text("solid_diameter") },
+      { label: "Solid percentage", value: withUnit("solid_percentage", undefined, "%") },
+      { label: "Tank design", value: text("tank_design") },
+      { label: "Tank position", value: text("tank_position") },
+      { label: "Tank pressure", value: text("tank_pressure") },
+      { label: "Suction head", value: withUnit("suction_head", "suction_head_unit") },
+    ],
+  },
+  {
+    id: "pd-motor",
+    title: "Motor",
+    nav: "Motor",
+    fields: [
+      { label: "Suggested motor", value: text("suggest_motor") },
+      { label: "Brand", value: text("motor_brand") },
+      { label: "Model", value: text("motor_model") },
+      { label: "Serial no.", value: text("motor_serial_no") },
+      { label: "Rated power", value: withUnit("motor_rated", "motor_rated_unit") },
+      { label: "Speed", value: withUnit("motor_speed", "motor_speed_unit") },
+      { label: "Rated current", value: withUnit("motor_rated_current", "motor_rated_current_unit") },
+      { label: "Voltage", value: withUnit("voltage", "voltage_unit") },
+      { label: "Efficiency", value: withUnit("motor_efficiency", "motor_efficiency_unit") },
+      { label: "Power factor", value: text("motor_factor") },
+      { label: "IE class", value: text("motor_ie") },
+      { label: "Standard", value: text("motor_standard") },
+      { label: "Drive", value: text("motor_drive") },
+      { label: "Phase", value: text("motor_phase") },
+      { label: "Connection", value: text("motor_connection") },
+    ],
+  },
+  {
+    id: "pd-materials",
+    title: "Materials & impeller",
+    nav: "Materials",
+    fields: [
+      { label: "Impeller type", value: text("pump_impeller_type") },
+      {
+        label: "Impeller Ø",
+        value: (p) =>
+          isEmpty(p.design_impeller_dia)
+            ? null
+            : `${num(p.design_impeller_dia)} mm${isEmpty(p.pump_impeller_max_size) ? "" : `  (max ${num(p.pump_impeller_max_size)} mm)`}`,
+      },
+      { label: "Impeller", value: text("impeller_mat") },
+      { label: "Casing", value: text("casing_mat") },
+      { label: "Casing cover", value: text("casing_cover_mat") },
+      { label: "Liner", value: text("liner_mat") },
+      { label: "Base", value: text("pump_base_mat") },
+      { label: "Pump head", value: text("pump_head_mat") },
+      { label: "Pump head cover", value: text("pump_head_cover_mat") },
+      { label: "Stage casing / diffuser", value: text("stage_casing_diffuser_mat") },
+    ],
+  },
+  {
+    id: "pd-seal",
+    title: "Mechanical seal",
+    nav: "Seal",
+    fields: [
+      { label: "API plan", value: text("mechanical_seal_api_plan") },
+      { label: "Brand", value: text("shaft_seal_brand") },
+      { label: "Model", value: text("shaft_seal_model") },
+      { label: "Design", value: text("shaft_seal_design") },
+      { label: "Material", value: text("shaft_seal_material") },
+      { label: "Seal chamber", value: text("seal_cham") },
+      { label: "Size", value: withUnit("mech_size", "mech_size_unit") },
+      { label: "Main temperature", value: withUnit("mech_main_temp", undefined, "°C") },
+      { label: "Main pressure", value: withUnit("mech_main_pre", "mech_main_pre_unit") },
+    ],
+  },
+  {
+    id: "pd-flanges",
+    title: "Flanges & piping",
+    nav: "Flanges",
+    fields: [
+      { label: "Suction size", value: text("pump_suction_size") },
+      { label: "Suction rating", value: text("pump_suction_rating") },
+      { label: "Discharge size", value: text("pump_discharge_size") },
+      { label: "Discharge rating", value: text("pump_discharge_rating") },
+      { label: "Suction pipe size", value: text("suction_pipe_size") },
+      { label: "Suction pipe SCH", value: text("suction_pipe_sch") },
+      { label: "Suction pipe ID", value: withUnit("suction_pipe_id", "suction_pipe_id_unit") },
+      { label: "Discharge pipe size", value: text("discharge_pipe_size") },
+      { label: "Discharge pipe SCH", value: text("discharge_pipe_sch") },
+      { label: "Discharge pipe ID", value: withUnit("discharge_pipe_id", "discharge_pipe_id_unit") },
+    ],
+  },
+  {
+    id: "pd-bearings",
+    title: "Coupling & bearings",
+    nav: "Coupling & bearings",
+    fields: [
+      { label: "Coupling", value: text("coup_type") },
+      { label: "Oil seal", value: text("oil_seal") },
+      { label: "Lubrication", value: text("bearing_lubric_type") },
+      { label: "Lubricant brand", value: text("bearing_lubric_brand") },
+      { label: "Lubricant no.", value: text("bearing_lubric_no") },
+      { label: "Bearing DE 1", value: text("bearing_de_one") },
+      { label: "Bearing DE 2", value: text("bearing_de_two") },
+      { label: "Bearing NDE 1", value: text("bearing_nde_one") },
+      { label: "Bearing NDE 2", value: text("bearing_nde_two") },
+      { label: "Rotation (DE)", value: text("rotation_de") },
+      { label: "Last bearing change", value: (p) => (isEmpty(p.bearing_last_chg_dt) ? null : dateText(p.bearing_last_chg_dt)) },
+    ],
+  },
+];
+
+/* ------------------------------------------------------------------ building blocks */
+
+const DL_GRID = "grid gap-x-7 grid-cols-[repeat(auto-fill,minmax(max(14rem,calc((100%_-_3.5rem)/3)),1fr))]";
+
+function DetailList({ items, className }: { items: { label: string; value: React.ReactNode; span?: number }[]; className?: string }) {
+  return (
+    <dl className={cn(DL_GRID, className)}>
+      {items.map((it) => (
+        <div
+          key={it.label}
+          className={cn("min-w-0 border-b border-border/40 py-2.5", it.span === 2 && "sm:col-span-2")}
+        >
+          <dt className="text-xs font-semibold text-muted-foreground">{it.label}</dt>
+          <dd className="mt-0.5 break-words text-sm text-foreground">
+            {isEmpty(it.value) ? <span className="text-muted-foreground/60">—</span> : it.value}
+          </dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+function SectionCard({
+  id,
+  number,
+  title,
+  hidden,
+  showEmpty,
+  onToggle,
+  children,
+}: {
+  id: string;
+  number: number;
+  title: string;
+  hidden?: number;
+  showEmpty?: boolean;
+  onToggle?: () => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <section
+      id={id}
+      aria-labelledby={`${id}-h`}
+      className="scroll-mt-28 rounded-xl border border-border/70 bg-card px-5 pb-4 pt-5 text-foreground shadow-[0_1px_2px_rgba(15,23,42,0.04)] md:px-6"
+    >
+      <div className="mb-1 flex flex-wrap items-center gap-2.5">
+        <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-primary/10 text-xs font-bold text-primary">
+          {number}
+        </span>
+        <h3 id={`${id}-h`} className="text-base font-semibold">
+          {title}
+        </h3>
+        {!!hidden && onToggle && (
+          <span className="ml-auto text-xs text-muted-foreground">
+            {showEmpty ? "Showing empty fields" : `${hidden} empty ${hidden === 1 ? "field" : "fields"} hidden`} ·{" "}
+            <button type="button" onClick={onToggle} className="font-semibold text-primary hover:underline">
+              {showEmpty ? "Hide" : "Show"}
+            </button>
+          </span>
+        )}
+      </div>
+      {children}
+    </section>
+  );
+}
+
+function FieldsSection({ section, pump, number }: { section: (typeof SECTIONS)[number]; pump: Pump; number: number }) {
+  const [showEmpty, setShowEmpty] = React.useState(false);
+  const items = section.fields.map((f) => ({ label: f.label, value: f.value(pump) ?? null, span: f.span }));
+  const hidden = items.filter((i) => isEmpty(i.value)).length;
+  const shown = showEmpty ? items : items.filter((i) => !isEmpty(i.value));
+  return (
+    <SectionCard
+      id={section.id}
+      number={number}
+      title={section.title}
+      hidden={hidden}
+      showEmpty={showEmpty}
+      onToggle={() => setShowEmpty((v) => !v)}
+    >
+      {shown.length ? (
+        <DetailList items={shown} />
+      ) : (
+        <p className="py-3 text-sm text-muted-foreground">No details recorded yet.</p>
+      )}
+    </SectionCard>
+  );
+}
+
+/* ------------------------------------------------------------------ page */
+
+function PumpDetailPage() {
   const { id } = useSearch({ from: "/_auth/pump/pump_detail" });
-  const { data: pumpDetail } = useGetPumpDetail(id);
+  const pumpQuery = useGetPumpDetail(id);
+  const pump = pumpQuery.data as Pump | undefined;
+  const reportsQuery = useGetEngineerReportCheck(id);
+
+  // Factory curve / operating point, calculated from the pump record (same call as before).
   const { mutate, isPending, isError } = useGetCalPumpData();
-  const [pumpDetailCalData, setPumpDetailCalData] = useState<any>();
-  const [calError, setCalError] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (pumpDetail) {
-      const calData = {
-        pump_lov_id: pumpDetail?.pump_lov_id,
-        design_impeller_dia: pumpDetail?.design_impeller_dia,
-        pump_model: pumpDetail?.pump_model,
-        pump_model_size: pumpDetail?.pump_model_size,
-        pump_speed: pumpDetail?.pump_speed,
-        pump_speed_unit: pumpDetail?.pump_speed_unit,
-        design_flow: pumpDetail?.design_flow,
-        design_flow_unit: pumpDetail?.design_flow_unit,
-        design_head: pumpDetail?.design_head,
-        design_head_unit: pumpDetail?.design_head_unit,
-        media_name: pumpDetail?.media_name,
-        media_density: pumpDetail?.media_density,
-        media_density_unit: pumpDetail?.media_density_unit,
-      };
-
-      mutate(calData, {
+  const [cal, setCal] = React.useState<any>();
+  const [calError, setCalError] = React.useState<string | null>(null);
+  React.useEffect(() => {
+    if (!pump) {
+      setCal(undefined);
+      setCalError(null);
+      return;
+    }
+    mutate(
+      {
+        pump_lov_id: pump.pump_lov_id,
+        design_impeller_dia: pump.design_impeller_dia,
+        pump_model: pump.pump_model,
+        pump_model_size: pump.pump_model_size,
+        pump_speed: pump.pump_speed,
+        pump_speed_unit: pump.pump_speed_unit,
+        design_flow: pump.design_flow,
+        design_flow_unit: pump.design_flow_unit,
+        design_head: pump.design_head,
+        design_head_unit: pump.design_head_unit,
+        media_name: pump.media_name,
+        media_density: pump.media_density,
+        media_density_unit: pump.media_density_unit,
+      },
+      {
         onSuccess: (data) => {
-          setPumpDetailCalData(data?.error ? undefined : data);
+          setCal(data?.error ? undefined : data);
           setCalError(data?.error ?? null);
         },
-        onError: (error) => {
-          console.log(error);
-          setPumpDetailCalData(undefined);
-          setCalError("Failed to calculate the pump's operating point.");
+        onError: () => {
+          setCal(undefined);
+          setCalError("Couldn’t calculate the curve for this pump.");
         },
-      });
-    } else {
-      // Avoid showing the previous pump's graph/technical data while a
-      // different pump_id is loading (this component is reused across
-      // navigations, it doesn't remount per pump).
-      setPumpDetailCalData(undefined);
-      setCalError(null);
-    }
-  }, [pumpDetail]);
+      },
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pump]);
+
+  // Reports for this pump → last check date and count
+  const reports: any[] = React.useMemo(() => {
+    const d = reportsQuery.data as any;
+    return Array.isArray(d) ? d : Array.isArray(d?.data) ? d.data : [];
+  }, [reportsQuery.data]);
+  const lastCheck = React.useMemo(
+    () =>
+      reports
+        .map((r) => r.updated_at || r.created_at)
+        .filter(Boolean)
+        .sort()
+        .at(-1) as string | undefined,
+    [reports],
+  );
+
+  if (pumpQuery.isLoading) {
+    return (
+      <div className="flex-1 px-0 pt-2 md:px-2 xl:px-6">
+        <FormSkeleton sections={3} rows={4} />
+      </div>
+    );
+  }
+  if (pumpQuery.isError || !pump) {
+    return (
+      <div className="flex-1 space-y-3 px-0 pt-6 md:px-2 xl:px-6">
+        <Link to="/pump/total_pump" className="inline-flex items-center gap-1.5 text-[13px] text-muted-foreground hover:text-foreground">
+          <ArrowLeft className="h-3.5 w-3.5" /> Back to Total Pumps
+        </Link>
+        <div role="alert" className="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-800">
+          Couldn’t load this pump.{" "}
+          <button type="button" className="font-semibold underline" onClick={() => pumpQuery.refetch()}>
+            Retry
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  const op = cal?.operation_point;
+  const bep = cal?.bep_point;
+  const rr = cal?.recommended_range;
+  const effAtDuty = op?.eff ?? (isEmpty(pump.pump_efficiency) ? null : Number(pump.pump_efficiency));
+  const flowUnit = unitText(pump.design_flow_unit) || "m³/h";
+  const headUnit = unitText(pump.design_head_unit) || "m";
+
+  const specs = [
+    { label: "Speed", value: num(pump.pump_speed), unit: unitText(pump.pump_speed_unit) || "rpm" },
+    { label: "Design flow", value: num(pump.design_flow), unit: flowUnit },
+    { label: "Design head", value: num(pump.design_head), unit: headUnit },
+    { label: "Impeller Ø", value: num(pump.design_impeller_dia), unit: "mm" },
+    { label: pump.motor_ie ? `Motor · ${pump.motor_ie}` : "Motor", value: num(pump.motor_rated), unit: unitText(pump.motor_rated_unit) || "kW" },
+    { label: "Efficiency", value: effAtDuty == null ? "" : String(Math.round(effAtDuty * 10) / 10), unit: "%" },
+  ];
+
+  const perf = [
+    { label: "Speed", value: withUnit("pump_speed", "pump_speed_unit")(pump) },
+    {
+      label: "Operation point",
+      value: op
+        ? `${num(Math.round(op.point_flow * 10) / 10)} ${flowUnit} @ ${Math.round(op.point_head * 100) / 100} ${headUnit} · ${op.eff} %`
+        : isEmpty(pump.design_flow)
+          ? null
+          : `${num(pump.design_flow)} ${flowUnit} @ ${num(pump.design_head)} ${headUnit}`,
+    },
+    {
+      label: "BEP",
+      value: bep
+        ? `${num(Math.round(bep.point_flow * 10) / 10)} ${flowUnit} @ ${Math.round(bep.point_head * 100) / 100} ${headUnit} · ${bep.eff} %`
+        : isEmpty(pump.bep_flow)
+          ? null
+          : `${num(pump.bep_flow)} ${unitText(pump.bep_flow_unit)} @ ${num(pump.bep_head)} ${unitText(pump.bep_head_unit)}`,
+    },
+    { label: "Recommended range", value: rr ? `${Math.round(rr.flow_min)} – ${Math.round(rr.flow_max)} ${flowUnit}` : null },
+    { label: "Shut-off head", value: withUnit("shut_off_head", "shut_off_head_unit")(pump) },
+    { label: "Min head", value: withUnit("min_head", "min_head_unit")(pump) },
+    { label: "Max flow", value: withUnit("max_flow", "max_flow_unit")(pump) },
+    { label: "NPSHr", value: withUnit("npshr", "npshr_unit")(pump) },
+    { label: "Pump efficiency", value: withUnit("pump_efficiency", "pump_efficiency_unit")(pump) },
+    { label: "Hydraulic power", value: withUnit("hyd_power", "hyd_power_unit")(pump) },
+    { label: "Power required", value: withUnit("power_required_cal", "power_required_cal_unit")(pump) },
+    { label: "Power at min flow", value: withUnit("power_min_flow", "power_min_flow_unit")(pump) },
+    { label: "Power at max flow", value: withUnit("power_max_flow", "power_max_flow_unit")(pump) },
+    { label: "Power at BEP", value: withUnit("power_bep_flow", "power_bep_flow_unit")(pump) },
+    { label: "Suction velocity", value: withUnit("suction_velo", "suction_velo_unit")(pump) },
+    { label: "Discharge velocity", value: withUnit("discharge_velo", "discharge_velo_unit")(pump) },
+    { label: "Max temperature", value: withUnit("max_temp", undefined, "°C")(pump) },
+  ].filter((p) => !isEmpty(p.value));
+
+  const title = pump.pump_code_name || pump.pump_model || "Pump";
 
   return (
-    <div className="flex-1 space-y-4 px-4 sm:p-8 sm:pt-6">
-      <div className="flex items-center justify-between">
-        <h2 className="text-3xl font-bold tracking-tight">Pump Detail</h2>
-        <Link to="/pump/pump_detail_edit" search={{ id: id ?? "" }}>
-          <Button className="gap-2">
-            <Pencil className="h-3.5 w-3.5" />
-            Edit
-          </Button>
+    <div className="flex-1 space-y-4 px-0 pb-10 pt-2 text-foreground md:px-2 xl:px-6">
+      {/* Header */}
+      <div className="space-y-2">
+        <Link
+          to="/pump/total_pump"
+          className="inline-flex items-center gap-1.5 text-[13px] text-muted-foreground/80 hover:text-foreground"
+        >
+          <ArrowLeft className="h-3.5 w-3.5" /> Back to Total Pumps
         </Link>
-      </div>
-      <div className="flex flex-col lg:flex-row gap-2 lg:gap-4">
-        <img
-          src={pumpDetail?.pump_image || pumpImage}
-          alt="pump image"
-          className="w-full lg:w-[400px] rounded-xl object-contain"
-        />
-        <Card className="w-full xs:max-w-[500px] flex flex-col justify-between">
-          <CardHeader className="flex w-full justify-between">
-            <div className="flex w-full justify-between items-center">
-              <div className="flex flex-col">
-                <h3 className="text-lg font-extrabold">Current Pump Status</h3>
-                <h4 className="text-muted-foreground text-xs">
-                  Model : {pumpDetail?.pump_model ?? "-"}
-                </h4>
-              </div>
-              <Gauge />
+        <div className="flex flex-wrap items-end justify-between gap-4">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-3">
+              <h2 className="text-2xl font-bold tracking-tight xl:text-3xl">{title}</h2>
+              <PumpStatusBadge status={pump.pump_status} />
             </div>
-          </CardHeader>
-          <CardContent className="font-bold text-green-500 w-full text-center text-4xl">
-            Good
-          </CardContent>
-          <CardFooter className="text-xs text-muted-foreground">
-            Last check : 7 day ago
-          </CardFooter>
-        </Card>
+            <div className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-muted-foreground">
+              {pump.tag_no && (
+                <span>
+                  Tag <b className="font-semibold text-foreground">{pump.tag_no}</b>
+                </span>
+              )}
+              {pump.company_name_en && (
+                <span className="inline-flex items-center gap-1.5">
+                  <Building2 className="h-3.5 w-3.5" />
+                  {pump.company_name_en}
+                </span>
+              )}
+              {pump.location && (
+                <span className="inline-flex items-center gap-1.5">
+                  <MapPin className="h-3.5 w-3.5" />
+                  {pump.location}
+                </span>
+              )}
+            </div>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <Button asChild variant="outline" className="h-11 gap-2 bg-card xl:h-9">
+              <Link to="/pump/pump_detail_edit" search={{ id: id ?? "" }}>
+                <Pencil className="h-4 w-4" /> Edit
+              </Link>
+            </Button>
+            <Button asChild variant="outline" className="h-11 gap-2 bg-card xl:h-9">
+              <Link to="/analytic/report" search={{ id: id ?? "" }}>
+                <FileText className="h-4 w-4" /> Reports
+              </Link>
+            </Button>
+            <Button asChild className="h-11 gap-2 xl:h-9">
+              <Link to="/analytic/report" search={{ id: id ?? "", start: true }}>
+                <Wrench className="h-4 w-4" /> Start maintenance
+              </Link>
+            </Button>
+          </div>
+        </div>
       </div>
-      {/* General Detail */}
-      <Card className="w-full">
-        <Collapsible>
-          <CollapsibleTrigger className="flex w-full justify-between items-center pr-4">
-            <CardTitle className="p-4">General detail</CardTitle>
-            <ChevronDown className="w-3.5 h-3.5" />
-          </CollapsibleTrigger>
-          <CollapsibleContent>
-            {pumpDetail ? (
-              <CardContent className="flex flex-col gap-2 text-sm">
-                <div className="flex gap-2">
-                  <label htmlFor="code_name" className="w-[200px]">
-                    Code Name
-                  </label>
-                  <Input
-                    id="code_name"
-                    value={pumpDetail?.pump_code_name ?? ""}
-                    className="h-6"
-                    readOnly
-                  />
-                </div>
-                <div className="flex gap-2">
-                  <label htmlFor="brand" className="w-[200px]">
-                    Brand
-                  </label>
-                  <Input
-                    id="brand"
-                    value={pumpDetail?.pump_brand ?? ""}
-                    className="h-6"
-                    readOnly
-                  />
-                </div>
-                <div className="flex gap-2">
-                  <label htmlFor="model" className="w-[200px]">
-                    Model
-                  </label>
-                  <Input
-                    id="model"
-                    value={pumpDetail?.pump_model ?? ""}
-                    className="h-6"
-                    readOnly
-                  />
-                </div>
-                <div className="flex gap-2">
-                  <label htmlFor="model_size" className="w-[200px]">
-                    Model Size
-                  </label>
-                  <Input
-                    id="model_size"
-                    value={pumpDetail?.pump_model_size ?? ""}
-                    className="h-6"
-                    readOnly
-                  />
-                </div>
-                <div className="flex gap-2">
-                  <label htmlFor="pump_design" className="w-[200px]">
-                    Design
-                  </label>
-                  <Input
-                    id="pump_design"
-                    value={pumpDetail?.pump_design ?? ""}
-                    className="h-6"
-                    readOnly
-                  />
-                </div>
-                <div className="flex gap-2">
-                  <label htmlFor="pump_type_name" className="w-[200px]">
-                    Type
-                  </label>
-                  <Input
-                    id="pump_type_name"
-                    value={pumpDetail?.pump_type_name ?? ""}
-                    className="h-6"
-                    readOnly
-                  />
-                </div>
-                <div className="flex gap-2">
-                  <label htmlFor="pump_standard" className="w-[200px]">
-                    Standard
-                  </label>
-                  <Input
-                    id="pump_standard"
-                    value={pumpDetail?.pump_standard ?? ""}
-                    className="h-6"
-                    readOnly
-                  />
-                </div>
-                <div className="flex gap-2">
-                  <label htmlFor="pump_standard_no" className="w-[200px]">
-                    Standard No.
-                  </label>
-                  <Input
-                    id="pump_standard_no"
-                    value={pumpDetail?.pump_standard_no ?? ""}
-                    className="h-6"
-                    readOnly
-                  />
-                </div>
-                <div className="flex gap-2">
-                  <label htmlFor="pump_stage" className="w-[200px]">
-                    Stage
-                  </label>
-                  <Input
-                    id="pump_stage"
-                    value={pumpDetail?.pump_stage ?? ""}
-                    className="h-6"
-                    readOnly
-                  />
-                </div>
-                <div className="flex gap-2">
-                  <label htmlFor="base_plate" className="w-[200px]">
-                    Base Plate
-                  </label>
-                  <Input
-                    id="base_plate"
-                    value={pumpDetail?.base_plate ?? ""}
-                    className="h-6"
-                    readOnly
-                  />
-                </div>
-                <div className="flex gap-2">
-                  <label htmlFor="company_code" className="w-[200px]">
-                    Company Code
-                  </label>
-                  <Input
-                    id="company_code"
-                    value={pumpDetail?.company_code ?? ""}
-                    className="h-6"
-                    readOnly
-                  />
-                </div>
-                <div className="flex gap-2">
-                  <label htmlFor="company_name" className="w-[200px]">
-                    Company name
-                  </label>
-                  <div className="flex flex-col gap-2 w-full">
-                    <Input
-                      id="company_name_en"
-                      value={pumpDetail?.company_name_en ?? ""}
-                      className="h-6"
-                      readOnly
-                    />
-                    <Input
-                      id="company_name_th"
-                      value={pumpDetail?.company_name_th ?? ""}
-                      className="h-6"
-                      readOnly
-                    />
-                  </div>
-                </div>
-                <div className="flex gap-2">
-                  <label htmlFor="company_address" className="w-[200px]">
-                    Address
-                  </label>
-                  <div className="flex flex-col gap-2 w-full">
-                    <Input
-                      id="address_en"
-                      value={pumpDetail?.address_en ?? ""}
-                      className="h-6"
-                      readOnly
-                    />
-                    <Input
-                      id="address_th"
-                      value={pumpDetail?.address_th ?? ""}
-                      className="h-6"
-                      readOnly
-                    />
-                  </div>
-                </div>
-                <div className="flex gap-2">
-                  <label htmlFor="location" className="w-[200px]">
-                    Location
-                  </label>
-                  <Input
-                    id="location"
-                    value={pumpDetail?.location ?? ""}
-                    className="h-6"
-                    readOnly
-                  />
-                </div>
-                <div className="flex gap-2">
-                  <label htmlFor="doc_customer" className="w-[200px]">
-                    Document
-                  </label>
-                  <Input
-                    id="doc_customer"
-                    value={pumpDetail?.doc_customer ?? ""}
-                    className="h-6"
-                    readOnly
-                  />
-                </div>
-                <div className="flex gap-2">
-                  <label htmlFor="doc_no" className="w-[200px]">
-                    Document No.
-                  </label>
-                  <Input
-                    id="doc_no"
-                    value={pumpDetail?.doc_no ?? ""}
-                    className="h-6"
-                    readOnly
-                  />
-                </div>
-                <div className="flex gap-2">
-                  <label htmlFor="tag_no" className="w-[200px]">
-                    Tag No.
-                  </label>
-                  <Input
-                    id="tag_no"
-                    value={pumpDetail?.tag_no ?? ""}
-                    className="h-6"
-                    readOnly
-                  />
-                </div>
-                <div className="flex gap-2">
-                  <label htmlFor="serial_no" className="w-[200px]">
-                    Serial No.
-                  </label>
-                  <Input
-                    id="serial_no"
-                    value={pumpDetail?.serial_no ?? ""}
-                    className="h-6"
-                    readOnly
-                  />
-                </div>
-              </CardContent>
-            ) : (
-              <CollapsibleContent className="flex items-center justify-center">
-                <div className="p-4 w-full h-[100px] flex items-center justify-center">
-                  Error data not found.
-                </div>
-              </CollapsibleContent>
-            )}
-          </CollapsibleContent>
-        </Collapsible>
-      </Card>
 
-      {/* Technical Data */}
-      <Card className="w-full">
-        <Collapsible>
-          <CollapsibleTrigger className="flex w-full justify-between items-center pr-4">
-            <CardTitle className="p-4">Pump Technical Data</CardTitle>
-            <ChevronDown className="w-3.5 h-3.5" />
-          </CollapsibleTrigger>
-          {calError ? (
-            <CollapsibleContent>
-              <CardContent className="text-sm text-destructive">
-                {calError}
-              </CardContent>
-            </CollapsibleContent>
-          ) : pumpDetailCalData ? (
-            <CollapsibleContent>
-              <CardContent className="flex flex-col gap-2 text-sm">
+      {/* Summary */}
+      <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-[minmax(0,320px)_minmax(0,1fr)_minmax(0,1.5fr)]">
+        <div className="flex h-56 items-center justify-center overflow-hidden rounded-xl border border-border/70 bg-white xl:h-auto xl:min-h-56">
+          <img
+            src={pump.pump_image || pumpImage}
+            alt={`Photo of ${title}`}
+            className="max-h-full max-w-full object-contain"
+          />
+        </div>
+        <div className="flex flex-col rounded-xl border border-border/70 bg-card p-5 text-foreground shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <div className="text-[13px] font-semibold text-muted-foreground">Current status</div>
+              <div className="mt-2.5 [&>span]:h-8 [&>span]:px-3.5 [&>span]:text-sm">
+                <PumpStatusBadge status={pump.pump_status} />
+              </div>
+            </div>
+            <Gauge className="h-5 w-5 text-muted-foreground" />
+          </div>
+          <dl className="mt-4 grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-[13px]">
+            <dt className="text-muted-foreground">Last check</dt>
+            <dd>
+              {reportsQuery.isLoading
+                ? "…"
+                : lastCheck
+                  ? `${dateText(lastCheck)} (${timeAgo(lastCheck)})`
+                  : "No maintenance check yet"}
+            </dd>
+            <dt className="text-muted-foreground">Reports</dt>
+            <dd>{reportsQuery.isLoading ? "…" : reports.length}</dd>
+          </dl>
+          {!reportsQuery.isLoading && reports.length === 0 && (
+            <Link
+              to="/analytic/report"
+              search={{ id: id ?? "", start: true }}
+              className="mt-auto inline-flex items-center gap-1.5 pt-4 text-[13px] font-semibold text-primary hover:underline"
+            >
+              <Wrench className="h-3.5 w-3.5" /> Start the first check
+            </Link>
+          )}
+        </div>
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:col-span-2 xl:col-span-1">
+          {specs.map((s) => (
+            <div key={s.label} className="rounded-xl border border-border/70 bg-card px-4 py-3.5 text-foreground">
+              <div className="text-xs font-semibold text-muted-foreground">{s.label}</div>
+              <div className="mt-1.5 flex items-baseline gap-1.5">
+                <span className="text-[22px] font-bold tabular-nums">{s.value || "—"}</span>
+                {s.value && <span className="text-[13px] text-muted-foreground">{s.unit}</span>}
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* Sections */}
+      <ReportSectionNav sections={SECTIONS.map((s) => ({ id: s.id, label: s.nav }))} />
+
+      <div className="space-y-4">
+        <FieldsSection section={SECTIONS[0]} pump={pump} number={1} />
+
+        <SectionCard id="pd-performance" number={2} title="Performance">
+          <div className="mt-2 grid items-start gap-6 xl:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]">
+            <div className="min-w-0">
+              {calError ? (
+                <p className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">{calError}</p>
+              ) : (
                 <HeadFlowGraph
-                  format={pumpDetailCalData?.curve_format}
+                  format={cal?.curve_format}
                   chartData={
-                    pumpDetailCalData && [
-                      ...pumpDetailCalData.desire_imp_curve_data,
-                      ...pumpDetailCalData.efficiency_curve_data,
-                      pumpDetailCalData.min_flow_point,
-                      pumpDetailCalData.max_flow_point,
-                      pumpDetailCalData.operation_point,
-                      pumpDetailCalData.bep_point,
+                    cal && [
+                      ...cal.desire_imp_curve_data,
+                      ...cal.efficiency_curve_data,
+                      cal.min_flow_point,
+                      cal.max_flow_point,
+                      cal.operation_point,
+                      cal.bep_point,
                     ]
                   }
                   scatter={false}
                   isLoading={isPending}
                   isError={isError}
+                  recommendedRange={rr}
                 />
-                <div className="flex gap-2">
-                  <label htmlFor="max_temp" className="w-[200px]">
-                    Max Temperature (°C)
-                  </label>
-                  <Input
-                    id="max_temp"
-                    value={pumpDetail?.max_temp ?? ""}
-                    className="h-6"
-                    readOnly
-                  />
-                </div>
-                <div className="flex gap-2">
-                  <label htmlFor="max_flow" className="w-[200px]">
-                    Max Flow{" "}
-                    {pumpDetail?.max_flow_unit
-                      ? `(${pumpDetail.max_flow_unit})`
-                      : ""}
-                  </label>
-                  <Input
-                    id="max_flow"
-                    value={pumpDetail?.max_flow ?? ""}
-                    className="h-6"
-                    readOnly
-                  />
-                </div>
-                <div className="flex gap-2">
-                  <label htmlFor="pump_speed" className="w-[200px]">
-                    Pump Speed{" "}
-                    {pumpDetail?.pump_speed_unit
-                      ? `(${pumpDetail.pump_speed_unit})`
-                      : ""}
-                  </label>
-                  <Input
-                    id="pump_speed"
-                    value={pumpDetail?.pump_speed ?? ""}
-                    className="h-6"
-                    readOnly
-                  />
-                </div>
-                <div className="flex gap-2">
-                  <label htmlFor="design_flow" className="w-[200px]">
-                    Design Flow{" "}
-                    {pumpDetail?.design_flow_unit
-                      ? `(${pumpDetail.design_flow_unit})`
-                      : ""}
-                  </label>
-                  <Input
-                    id="design_flow"
-                    value={pumpDetail?.design_flow ?? ""}
-                    className="h-6"
-                    readOnly
-                  />
-                </div>
-                <div className="flex gap-2">
-                  <label htmlFor="design_head" className="w-[200px]">
-                    Design Head{" "}
-                    {pumpDetail?.design_head_unit
-                      ? `(${pumpDetail.design_head_unit})`
-                      : ""}
-                  </label>
-                  <Input
-                    id="design_head"
-                    value={pumpDetail?.design_head ?? ""}
-                    className="h-6"
-                    readOnly
-                  />
-                </div>
-                <div className="flex gap-2">
-                  <label htmlFor="shut_off_head" className="w-[200px]">
-                    Shut-off Head{" "}
-                    {pumpDetail?.shut_off_head_unit
-                      ? `(${pumpDetail.shut_off_head_unit})`
-                      : ""}
-                  </label>
-                  <Input
-                    id="shut_off_head"
-                    value={pumpDetail?.shut_off_head ?? ""}
-                    className="h-6"
-                    readOnly
-                  />
-                </div>
-                <div className="flex gap-2">
-                  <label htmlFor="min_head" className="w-[200px]">
-                    Min Head{" "}
-                    {pumpDetail?.min_head_unit
-                      ? `(${pumpDetail.min_head_unit})`
-                      : ""}
-                  </label>
-                  <Input
-                    id="min_head"
-                    value={pumpDetail?.min_head ?? ""}
-                    className="h-6"
-                    readOnly
-                  />
-                </div>
-                <div className="flex gap-2">
-                  <label htmlFor="suction_velo" className="w-[200px]">
-                    Suction Velocity{" "}
-                    {pumpDetail?.suction_velo_unit
-                      ? `(${pumpDetail.suction_velo_unit})`
-                      : ""}
-                  </label>
-                  <Input
-                    id="suction_velo"
-                    value={pumpDetail?.suction_velo ?? ""}
-                    className="h-6"
-                    readOnly
-                  />
-                </div>
-                <div className="flex gap-2">
-                  <label htmlFor="discharge_velo" className="w-[200px]">
-                    Discharge Velocity{" "}
-                    {pumpDetail?.discharge_velo_unit
-                      ? `(${pumpDetail.discharge_velo_unit})`
-                      : ""}
-                  </label>
-                  <Input
-                    id="discharge_velo"
-                    value={pumpDetail?.discharge_velo ?? ""}
-                    className="h-6"
-                    readOnly
-                  />
-                </div>
-                <div className="flex gap-2">
-                  <label htmlFor="bep_head" className="w-[200px]">
-                    Head Best Efficiency Point{" "}
-                    {pumpDetail?.bep_head_unit
-                      ? `(${pumpDetail.bep_head_unit})`
-                      : ""}
-                  </label>
-                  <Input
-                    id="bep_head"
-                    value={pumpDetail?.bep_head ?? ""}
-                    className="h-6"
-                    readOnly
-                  />
-                </div>
-                <div className="flex gap-2">
-                  <label htmlFor="bep_flow" className="w-[200px]">
-                    Flow Best Efficiency Point{" "}
-                    {pumpDetail?.bep_flow_unit
-                      ? `(${pumpDetail.bep_flow_unit})`
-                      : ""}
-                  </label>
-                  <Input
-                    id="bep_flow"
-                    value={pumpDetail?.bep_flow ?? ""}
-                    className="h-6"
-                    readOnly
-                  />
-                </div>
-                <div className="flex gap-2">
-                  <label htmlFor="npshr" className="w-[200px]">
-                    NPSHr{" "}
-                    {pumpDetail?.npshr_unit ? `(${pumpDetail.npshr_unit})` : ""}
-                  </label>
-                  <Input
-                    id="npshr"
-                    value={pumpDetail?.npshr ?? ""}
-                    className="h-6"
-                    readOnly
-                  />
-                </div>
-                <div className="flex gap-2">
-                  <label htmlFor="pump_efficiency" className="w-[200px]">
-                    Pump Efficiency{" "}
-                    {pumpDetail?.pump_efficiency_unit
-                      ? `(${pumpDetail.pump_efficiency_unit})`
-                      : ""}
-                  </label>
-                  <Input
-                    id="pump_efficiency"
-                    value={pumpDetail?.pump_efficiency ?? ""}
-                    className="h-6"
-                    readOnly
-                  />
-                </div>
-                <div className="flex gap-2">
-                  <label htmlFor="hyd_power" className="w-[200px]">
-                    Hydraulic{" "}
-                    {pumpDetail?.hyd_power_unit
-                      ? `(${pumpDetail.hyd_power_unit})`
-                      : ""}
-                  </label>
-                  <Input
-                    id="hyd_power"
-                    value={pumpDetail?.hyd_power ?? ""}
-                    className="h-6"
-                    readOnly
-                  />
-                </div>
-                <div className="flex gap-2">
-                  <label htmlFor="power_required_cal" className="w-[200px]">
-                    Power Required{" "}
-                    {pumpDetail?.power_required_cal_unit
-                      ? `(${pumpDetail.power_required_cal_unit})`
-                      : ""}
-                  </label>
-                  <Input
-                    id="power_required_cal"
-                    value={pumpDetail?.power_required_cal ?? ""}
-                    className="h-6"
-                    readOnly
-                  />
-                </div>
-                <div className="flex gap-2">
-                  <label htmlFor="power_min_flow" className="w-[200px]">
-                    Power Min{" "}
-                    {pumpDetail?.power_min_flow_unit
-                      ? `(${pumpDetail.power_min_flow_unit})`
-                      : ""}
-                  </label>
-                  <Input
-                    id="power_min_flow"
-                    value={pumpDetail?.power_min_flow ?? ""}
-                    className="h-6"
-                    readOnly
-                  />
-                </div>
-                <div className="flex gap-2">
-                  <label htmlFor="power_max_flow" className="w-[200px]">
-                    Power Max{" "}
-                    {pumpDetail?.power_max_flow_unit
-                      ? `(${pumpDetail.power_max_flow_unit})`
-                      : ""}
-                  </label>
-                  <Input
-                    id="power_max_flow"
-                    value={pumpDetail?.power_max_flow ?? ""}
-                    className="h-6"
-                    readOnly
-                  />
-                </div>
-                <div className="flex gap-2">
-                  <label htmlFor="power_bep_flow" className="w-[200px]">
-                    Power Best Efficiency Point{" "}
-                    {pumpDetail?.power_bep_flow_unit
-                      ? `(${pumpDetail.power_bep_flow_unit})`
-                      : ""}
-                  </label>
-                  <Input
-                    id="power_bep_flow"
-                    value={pumpDetail?.power_bep_flow ?? ""}
-                    className="h-6"
-                    readOnly
-                  />
-                </div>
-              </CardContent>
-            </CollapsibleContent>
-          ) : (
-            <CollapsibleContent className="flex items-center justify-center">
-              <div className="p-4 w-full h-[100px] flex items-center justify-center">
-                Error data not found.
-              </div>
-            </CollapsibleContent>
-          )}
-        </Collapsible>
-      </Card>
+              )}
+            </div>
+            <DetailList items={perf.slice(0, 4)} className="xl:!grid-cols-1" />
+          </div>
+          {perf.length > 4 && <DetailList items={perf.slice(4)} className="mt-2" />}
+        </SectionCard>
 
-      {/* Application Data */}
-      <Card className="w-full">
-        <Collapsible>
-          <CollapsibleTrigger className="flex w-full justify-between items-center pr-4">
-            <CardTitle className="p-4">Pump Application Data</CardTitle>
-            <ChevronDown className="w-3.5 h-3.5" />
-          </CollapsibleTrigger>
-          <CollapsibleContent>
-            <CardContent className="flex flex-col gap-2 text-sm">
-              <div className="flex gap-2">
-                <label htmlFor="media_name" className="w-[200px]">
-                  Media
-                </label>
-                <Input
-                  id="media_name"
-                  value={pumpDetail?.media_name ?? ""}
-                  className="h-6"
-                  readOnly
-                />
-              </div>
-              <div className="flex gap-2">
-                <label htmlFor="operating_temperature" className="w-[200px]">
-                  Operation Temperature (°C)
-                </label>
-                <Input
-                  id="operating_temperature"
-                  value={pumpDetail?.operating_temperature ?? ""}
-                  className="h-6"
-                  readOnly
-                />
-              </div>
-              <div className="flex gap-2">
-                <label htmlFor="solid_type" className="w-[200px]">
-                  Solid Type
-                </label>
-                <Input
-                  id="solid_type"
-                  value={pumpDetail?.solid_type ?? ""}
-                  className="h-6"
-                  readOnly
-                />
-              </div>
-              <div className="flex gap-2">
-                <label htmlFor="solid_diameter" className="w-[200px]">
-                  Solid Diameter
-                </label>
-                <Input
-                  id="solid_diameter"
-                  value={pumpDetail?.solid_diameter ?? ""}
-                  className="h-6"
-                  readOnly
-                />
-              </div>
-              <div className="flex gap-2">
-                <label htmlFor="media_density" className="w-[200px]">
-                  Density{" "}
-                  {pumpDetail?.media_density_unit
-                    ? `(${pumpDetail.media_density_unit})`
-                    : ""}
-                </label>
-                <Input
-                  id="media_density"
-                  value={pumpDetail?.media_density ?? ""}
-                  className="h-6"
-                  readOnly
-                />
-              </div>
-              <div className="flex gap-2">
-                <label htmlFor="media_viscosity" className="w-[200px]">
-                  Viscosity{" "}
-                  {pumpDetail?.media_viscosity_unit
-                    ? `(${pumpDetail.media_viscosity_unit})`
-                    : ""}
-                </label>
-                <Input
-                  id="media_viscosity"
-                  value={pumpDetail?.media_viscosity ?? ""}
-                  className="h-6"
-                  readOnly
-                />
-              </div>
-              <div className="flex gap-2">
-                <label htmlFor="vapor_pressure" className="w-[200px]">
-                  Vapor Pressure{" "}
-                  {pumpDetail?.vapor_pressure_unit
-                    ? `(${pumpDetail.vapor_pressure_unit})`
-                    : ""}
-                </label>
-                <Input
-                  id="vapor_pressure"
-                  value={pumpDetail?.vapor_pressure ?? ""}
-                  className="h-6"
-                  readOnly
-                />
-              </div>
-              <div className="flex gap-2">
-                <label htmlFor="tank_design" className="w-[200px]">
-                  Tank Design
-                </label>
-                <Input
-                  id="tank_design"
-                  value={pumpDetail?.tank_design ?? ""}
-                  className="h-6"
-                  readOnly
-                />
-              </div>
-              <div className="flex gap-2">
-                <label htmlFor="tank_position" className="w-[200px]">
-                  Tank Position
-                </label>
-                <Input
-                  id="tank_position"
-                  value={pumpDetail?.tank_position ?? ""}
-                  className="h-6"
-                  readOnly
-                />
-              </div>
-              <div className="flex gap-2">
-                <label htmlFor="tank_pressure" className="w-[200px]">
-                  Tank Pressure
-                </label>
-                <Input
-                  id="tank_pressure"
-                  value={pumpDetail?.tank_pressure ?? ""}
-                  className="h-6"
-                  readOnly
-                />
-              </div>
-              <div className="flex gap-2">
-                <label htmlFor="suction_head" className="w-[200px]">
-                  Suction Head{" "}
-                  {pumpDetail?.suction_head_unit
-                    ? `(${pumpDetail.suction_head_unit})`
-                    : ""}
-                </label>
-                <Input
-                  id="suction_head"
-                  value={pumpDetail?.suction_head ?? ""}
-                  className="h-6"
-                  readOnly
-                />
-              </div>
-              <div className="flex gap-2">
-                <label
-                  htmlFor="media_concentration_percentage"
-                  className="w-[200px]"
-                >
-                  Concentration (%)
-                </label>
-                <Input
-                  id="media_concentration_percentage"
-                  value={pumpDetail?.media_concentration_percentage ?? ""}
-                  className="h-6"
-                  readOnly
-                />
-              </div>
-              <div className="flex gap-2">
-                <label htmlFor="solid_percentage" className="w-[200px]">
-                  Solid Percentage (%)
-                </label>
-                <Input
-                  id="solid_percentage"
-                  value={pumpDetail?.solid_percentage ?? ""}
-                  className="h-6"
-                  readOnly
-                />
-              </div>
-            </CardContent>
-          </CollapsibleContent>
-        </Collapsible>
-      </Card>
-
-      {/* Motor General Details */}
-      <Card className="w-full">
-        <Collapsible>
-          <CollapsibleTrigger className="flex w-full justify-between items-center pr-4">
-            <CardTitle className="p-4">Motor General Details</CardTitle>
-            <ChevronDown className="w-3.5 h-3.5" />
-          </CollapsibleTrigger>
-          <CollapsibleContent>
-            <CardContent className="flex flex-col gap-2 text-sm">
-              <div className="flex gap-2">
-                <label htmlFor="voltage" className="w-[200px]">
-                  Voltage{" "}
-                  {pumpDetail?.voltage_unit
-                    ? `(${pumpDetail.voltage_unit})`
-                    : ""}
-                </label>
-                <Input
-                  id="voltage"
-                  value={pumpDetail?.voltage ?? ""}
-                  className="h-6"
-                  readOnly
-                />
-              </div>
-              <div className="flex gap-2">
-                <label htmlFor="suggest_motor" className="w-[200px]">
-                  Suggest Motor
-                </label>
-                <Input
-                  id="suggest_motor"
-                  value={pumpDetail?.suggest_motor ?? ""}
-                  className="h-6"
-                  readOnly
-                />
-              </div>
-              <div className="flex gap-2">
-                <label htmlFor="motor_brand" className="w-[200px]">
-                  Motor Brand
-                </label>
-                <Input
-                  id="motor_brand"
-                  value={pumpDetail?.motor_brand ?? ""}
-                  className="h-6"
-                  readOnly
-                />
-              </div>
-              <div className="flex gap-2">
-                <label htmlFor="motor_model" className="w-[200px]">
-                  Motor Model
-                </label>
-                <Input
-                  id="motor_model"
-                  value={pumpDetail?.motor_model ?? ""}
-                  className="h-6"
-                  readOnly
-                />
-              </div>
-              <div className="flex gap-2">
-                <label htmlFor="motor_serial_no" className="w-[200px]">
-                  Motor Serial No.
-                </label>
-                <Input
-                  id="motor_serial_no"
-                  value={pumpDetail?.motor_serial_no ?? ""}
-                  className="h-6"
-                  readOnly
-                />
-              </div>
-              <div className="flex gap-2">
-                <label htmlFor="motor_drive" className="w-[200px]">
-                  Motor Drive
-                </label>
-                <Input
-                  id="motor_drive"
-                  value={pumpDetail?.motor_drive ?? ""}
-                  className="h-6"
-                  readOnly
-                />
-              </div>
-              <div className="flex gap-2">
-                <label htmlFor="motor_standard" className="w-[200px]">
-                  Motor Standard
-                </label>
-                <Input
-                  id="motor_standard"
-                  value={pumpDetail?.motor_standard ?? ""}
-                  className="h-6"
-                  readOnly
-                />
-              </div>
-              <div className="flex gap-2">
-                <label htmlFor="motor_ie" className="w-[200px]">
-                  Motor IE
-                </label>
-                <Input
-                  id="motor_ie"
-                  value={pumpDetail?.motor_ie ?? ""}
-                  className="h-6"
-                  readOnly
-                />
-              </div>
-              <div className="flex gap-2">
-                <label htmlFor="motor_speed" className="w-[200px]">
-                  Motor Speed{" "}
-                  {pumpDetail?.motor_speed_unit
-                    ? `(${pumpDetail.motor_speed_unit})`
-                    : ""}
-                </label>
-                <Input
-                  id="motor_speed"
-                  value={pumpDetail?.motor_speed ?? ""}
-                  className="h-6"
-                  readOnly
-                />
-              </div>
-              <div className="flex gap-2">
-                <label htmlFor="motor_rated" className="w-[200px]">
-                  Motor Rated{" "}
-                  {pumpDetail?.motor_rated_unit
-                    ? `(${pumpDetail.motor_rated_unit})`
-                    : ""}
-                </label>
-                <Input
-                  id="motor_rated"
-                  value={pumpDetail?.motor_rated ?? ""}
-                  className="h-6"
-                  readOnly
-                />
-              </div>
-              <div className="flex gap-2">
-                <label htmlFor="motor_factor" className="w-[200px]">
-                  Motor Factor
-                </label>
-                <Input
-                  id="motor_factor"
-                  value={pumpDetail?.motor_factor ?? ""}
-                  className="h-6"
-                  readOnly
-                />
-              </div>
-              <div className="flex gap-2">
-                <label htmlFor="motor_connection" className="w-[200px]">
-                  Motor Connection
-                </label>
-                <Input
-                  id="motor_connection"
-                  value={pumpDetail?.motor_connection ?? ""}
-                  className="h-6"
-                  readOnly
-                />
-              </div>
-              <div className="flex gap-2">
-                <label htmlFor="motor_phase" className="w-[200px]">
-                  Motor Phase
-                </label>
-                <Input
-                  id="motor_phase"
-                  value={pumpDetail?.motor_phase ?? ""}
-                  className="h-6"
-                  readOnly
-                />
-              </div>
-              <div className="flex gap-2">
-                <label htmlFor="motor_efficiency" className="w-[200px]">
-                  Motor Efficiency{" "}
-                  {pumpDetail?.motor_efficiency_unit
-                    ? `(${pumpDetail.motor_efficiency_unit})`
-                    : ""}
-                </label>
-                <Input
-                  id="motor_efficiency"
-                  value={pumpDetail?.motor_efficiency ?? ""}
-                  className="h-6"
-                  readOnly
-                />
-              </div>
-              <div className="flex gap-2">
-                <label htmlFor="motor_rated_current" className="w-[200px]">
-                  Motor Rated Current{" "}
-                  {pumpDetail?.motor_rated_current_unit
-                    ? `(${pumpDetail.motor_rated_current_unit})`
-                    : ""}
-                </label>
-                <Input
-                  id="motor_rated_current"
-                  value={pumpDetail?.motor_rated_current ?? ""}
-                  className="h-6"
-                  readOnly
-                />
-              </div>
-            </CardContent>
-          </CollapsibleContent>
-        </Collapsible>
-      </Card>
-
-      {/* Material and Impeller Details */}
-      <Card className="w-full">
-        <Collapsible>
-          <CollapsibleTrigger className="flex w-full justify-between items-center pr-4">
-            <CardTitle className="p-4 text-start">
-              Material and Impeller Details Group
-            </CardTitle>
-            <ChevronDown className="w-3.5 h-3.5" />
-          </CollapsibleTrigger>
-          <CollapsibleContent>
-            <CardContent className="flex flex-col gap-2 text-sm">
-              <div className="flex gap-2">
-                <label htmlFor="casing_mat" className="w-[200px]">
-                  Casing Material
-                </label>
-                <Input
-                  id="casing_mat"
-                  value={pumpDetail?.casing_mat ?? ""}
-                  className="h-6"
-                  readOnly
-                />
-              </div>
-              <div className="flex gap-2">
-                <label htmlFor="casing_cover_mat" className="w-[200px]">
-                  Casing Cover Material
-                </label>
-                <Input
-                  id="casing_cover_mat"
-                  value={pumpDetail?.casing_cover_mat ?? ""}
-                  className="h-6"
-                  readOnly
-                />
-              </div>
-              <div className="flex gap-2">
-                <label htmlFor="liner_mat" className="w-[200px]">
-                  Liner Material
-                </label>
-                <Input
-                  id="liner_mat"
-                  value={pumpDetail?.liner_mat ?? ""}
-                  className="h-6"
-                  readOnly
-                />
-              </div>
-              <div className="flex gap-2">
-                <label htmlFor="pump_impeller_type" className="w-[200px]">
-                  Impeller Type
-                </label>
-                <Input
-                  id="pump_impeller_type"
-                  value={pumpDetail?.pump_impeller_type ?? ""}
-                  className="h-6"
-                  readOnly
-                />
-              </div>
-              <div className="flex gap-2">
-                <label htmlFor="design_impeller_dia" className="w-[200px]">
-                  Impeller Diameter (mm)
-                </label>
-                <Input
-                  id="design_impeller_dia"
-                  value={pumpDetail?.design_impeller_dia ?? ""}
-                  className="h-6"
-                  readOnly
-                />
-              </div>
-              <div className="flex gap-2">
-                <label htmlFor="pump_impeller_max_size" className="w-[200px]">
-                  Max Impeller Diameter (mm)
-                </label>
-                <Input
-                  id="pump_impeller_max_size"
-                  value={pumpDetail?.pump_impeller_max_size ?? ""}
-                  className="h-6"
-                  readOnly
-                />
-              </div>
-              <div className="flex gap-2">
-                <label htmlFor="impeller_mat" className="w-[200px]">
-                  Impeller Material
-                </label>
-                <Input
-                  id="impeller_mat"
-                  value={pumpDetail?.impeller_mat ?? ""}
-                  className="h-6"
-                  readOnly
-                />
-              </div>
-              <div className="flex gap-2">
-                <label htmlFor="pump_base_mat" className="w-[200px]">
-                  Base Material
-                </label>
-                <Input
-                  id="pump_base_mat"
-                  value={pumpDetail?.pump_base_mat ?? ""}
-                  className="h-6"
-                  readOnly
-                />
-              </div>
-              <div className="flex gap-2">
-                <label htmlFor="pump_head_mat" className="w-[200px]">
-                  Head Material
-                </label>
-                <Input
-                  id="pump_head_mat"
-                  value={pumpDetail?.pump_head_mat ?? ""}
-                  className="h-6"
-                  readOnly
-                />
-              </div>
-              <div className="flex gap-2">
-                <label htmlFor="pump_head_cover_mat" className="w-[200px]">
-                  Head Cover Material
-                </label>
-                <Input
-                  id="pump_head_cover_mat"
-                  value={pumpDetail?.pump_head_cover_mat ?? ""}
-                  className="h-6"
-                  readOnly
-                />
-              </div>
-              <div className="flex gap-2">
-                <label
-                  htmlFor="stage_casing_diffuser_mat"
-                  className="w-[200px]"
-                >
-                  Stage Casing / Diffuser Material
-                </label>
-                <Input
-                  id="stage_casing_diffuser_mat"
-                  value={pumpDetail?.stage_casing_diffuser_mat ?? ""}
-                  className="h-6"
-                  readOnly
-                />
-              </div>
-            </CardContent>
-          </CollapsibleContent>
-        </Collapsible>
-      </Card>
-
-      {/* Mechanical Seal Details */}
-      <Card className="w-full">
-        <Collapsible>
-          <CollapsibleTrigger className="flex w-full justify-between items-center pr-4">
-            <CardTitle className="p-4">Mechanical Seal Details</CardTitle>
-            <ChevronDown className="w-3.5 h-3.5" />
-          </CollapsibleTrigger>
-          <CollapsibleContent>
-            <CardContent className="flex flex-col gap-2 text-sm">
-              <div className="flex gap-2">
-                <label htmlFor="mechanical_seal_api_plan" className="w-[200px]">
-                  API Plan
-                </label>
-                <Input
-                  id="mechanical_seal_api_plan"
-                  value={pumpDetail?.mechanical_seal_api_plan ?? ""}
-                  className="h-6"
-                  readOnly
-                />
-              </div>
-              <div className="flex gap-2">
-                <label htmlFor="mech_main_temp" className="w-[200px]">
-                  Main Temperature (°C)
-                </label>
-                <Input
-                  id="mech_main_temp"
-                  value={pumpDetail?.mech_main_temp ?? ""}
-                  className="h-6"
-                  readOnly
-                />
-              </div>
-              <div className="flex gap-2">
-                <label htmlFor="mech_main_pre" className="w-[200px]">
-                  Main Pressure{" "}
-                  {pumpDetail?.mech_main_pre_unit
-                    ? `(${pumpDetail.mech_main_pre_unit})`
-                    : ""}
-                </label>
-                <Input
-                  id="mech_main_pre"
-                  value={pumpDetail?.mech_main_pre ?? ""}
-                  className="h-6"
-                  readOnly
-                />
-              </div>
-              <div className="flex gap-2">
-                <label htmlFor="seal_cham" className="w-[200px]">
-                  Seal Chamber
-                </label>
-                <Input
-                  id="seal_cham"
-                  value={pumpDetail?.seal_cham ?? ""}
-                  className="h-6"
-                  readOnly
-                />
-              </div>
-              <div className="flex gap-2">
-                <label htmlFor="shaft_seal_brand" className="w-[200px]">
-                  Shaft Seal Brand
-                </label>
-                <Input
-                  id="shaft_seal_brand"
-                  value={pumpDetail?.shaft_seal_brand ?? ""}
-                  className="h-6"
-                  readOnly
-                />
-              </div>
-              <div className="flex gap-2">
-                <label htmlFor="shaft_seal_model" className="w-[200px]">
-                  Shaft Seal Model
-                </label>
-                <Input
-                  id="shaft_seal_model"
-                  value={pumpDetail?.shaft_seal_model ?? ""}
-                  className="h-6"
-                  readOnly
-                />
-              </div>
-              <div className="flex gap-2">
-                <label htmlFor="mech_size" className="w-[200px]">
-                  Mechanical Seal Size{" "}
-                  {pumpDetail?.mech_size_unit
-                    ? `(${pumpDetail.mech_size_unit})`
-                    : ""}
-                </label>
-                <Input
-                  id="mech_size"
-                  value={pumpDetail?.mech_size ?? ""}
-                  className="h-6"
-                  readOnly
-                />
-              </div>
-              <div className="flex gap-2">
-                <label htmlFor="shaft_seal_design" className="w-[200px]">
-                  Shaft Seal Design
-                </label>
-                <Input
-                  id="shaft_seal_design"
-                  value={pumpDetail?.shaft_seal_design ?? ""}
-                  className="h-6"
-                  readOnly
-                />
-              </div>
-              <div className="flex gap-2">
-                <label htmlFor="shaft_seal_material" className="w-[200px]">
-                  Shaft Seal Material
-                </label>
-                <Input
-                  id="shaft_seal_material"
-                  value={pumpDetail?.shaft_seal_material ?? ""}
-                  className="h-6"
-                  readOnly
-                />
-              </div>
-            </CardContent>
-          </CollapsibleContent>
-        </Collapsible>
-      </Card>
-
-      {/* Flange Details */}
-      <Card className="w-full">
-        <Collapsible>
-          <CollapsibleTrigger className="flex w-full justify-between items-center pr-4">
-            <CardTitle className="p-4">Flange Details</CardTitle>
-            <ChevronDown className="w-3.5 h-3.5" />
-          </CollapsibleTrigger>
-          <CollapsibleContent>
-            <CardContent className="flex flex-col gap-2 text-sm">
-              <div className="flex gap-2">
-                <label htmlFor="pump_suction_size" className="w-[200px]">
-                  Suction Size (mm)
-                </label>
-                <Input
-                  id="pump_suction_size"
-                  value={pumpDetail?.pump_suction_size ?? ""}
-                  className="h-6"
-                  readOnly
-                />
-              </div>
-              <div className="flex gap-2">
-                <label htmlFor="pump_suction_rating" className="w-[200px]">
-                  Pump Suction Rating
-                </label>
-                <Input
-                  id="pump_suction_rating"
-                  value={pumpDetail?.pump_suction_rating ?? ""}
-                  className="h-6"
-                  readOnly
-                />
-              </div>
-              <div className="flex gap-2">
-                <label htmlFor="pump_discharge_size" className="w-[200px]">
-                  Discharge Size (mm)
-                </label>
-                <Input
-                  id="pump_discharge_size"
-                  value={pumpDetail?.pump_discharge_size ?? ""}
-                  className="h-6"
-                  readOnly
-                />
-              </div>
-              <div className="flex gap-2">
-                <label htmlFor="pump_discharge_rating" className="w-[200px]">
-                  Pump Discharge Rating
-                </label>
-                <Input
-                  id="pump_discharge_rating"
-                  value={pumpDetail?.pump_discharge_rating ?? ""}
-                  className="h-6"
-                  readOnly
-                />
-              </div>
-              <div className="flex gap-2">
-                <label htmlFor="suction_pipe_size" className="w-[200px]">
-                  Suction Pipe Size (mm)
-                </label>
-                <Input
-                  id="suction_pipe_size"
-                  value={pumpDetail?.suction_pipe_size ?? ""}
-                  className="h-6"
-                  readOnly
-                />
-              </div>
-              <div className="flex gap-2">
-                <label htmlFor="suction_pipe_sch" className="w-[200px]">
-                  Suction Pipe SCH
-                </label>
-                <Input
-                  id="suction_pipe_sch"
-                  value={pumpDetail?.suction_pipe_sch ?? ""}
-                  className="h-6"
-                  readOnly
-                />
-              </div>
-              <div className="flex gap-2">
-                <label htmlFor="suction_pipe_id" className="w-[200px]">
-                  Suction Pipe Inner Diameter{" "}
-                  {pumpDetail?.suction_pipe_id_unit
-                    ? `(${pumpDetail.suction_pipe_id_unit})`
-                    : ""}
-                </label>
-                <Input
-                  id="suction_pipe_id"
-                  value={pumpDetail?.suction_pipe_id ?? ""}
-                  className="h-6"
-                  readOnly
-                />
-              </div>
-              <div className="flex gap-2">
-                <label htmlFor="discharge_pipe_size" className="w-[200px]">
-                  Discharge Pipe Size (mm)
-                </label>
-                <Input
-                  id="discharge_pipe_size"
-                  value={pumpDetail?.discharge_pipe_size ?? ""}
-                  className="h-6"
-                  readOnly
-                />
-              </div>
-              <div className="flex gap-2">
-                <label htmlFor="discharge_pipe_sch" className="w-[200px]">
-                  Discharge Pipe SCH
-                </label>
-                <Input
-                  id="discharge_pipe_sch"
-                  value={pumpDetail?.discharge_pipe_sch ?? ""}
-                  className="h-6"
-                  readOnly
-                />
-              </div>
-              <div className="flex gap-2">
-                <label htmlFor="discharge_pipe_id" className="w-[200px]">
-                  Discharge Pipe Inner Diameter{" "}
-                  {pumpDetail?.discharge_pipe_id_unit
-                    ? `(${pumpDetail.discharge_pipe_id_unit})`
-                    : ""}
-                </label>
-                <Input
-                  id="discharge_pipe_id"
-                  value={pumpDetail?.discharge_pipe_id ?? ""}
-                  className="h-6"
-                  readOnly
-                />
-              </div>
-            </CardContent>
-          </CollapsibleContent>
-        </Collapsible>
-      </Card>
-
-      {/* Coupling Details */}
-      <Card className="w-full">
-        <Collapsible>
-          <CollapsibleTrigger className="flex w-full justify-between items-center pr-4">
-            <CardTitle className="p-4">Coupling Details</CardTitle>
-            <ChevronDown className="w-3.5 h-3.5" />
-          </CollapsibleTrigger>
-          <CollapsibleContent>
-            <CardContent className="flex flex-col gap-2 text-sm">
-              <div className="flex gap-2">
-                <label htmlFor="coup_type" className="w-[200px]">
-                  Coupling Type
-                </label>
-                <Input
-                  id="coup_type"
-                  value={pumpDetail?.coup_type ?? ""}
-                  className="h-6"
-                  readOnly
-                />
-              </div>
-            </CardContent>
-          </CollapsibleContent>
-        </Collapsible>
-      </Card>
-
-      {/* Bearing Details */}
-      <Card className="w-full">
-        <Collapsible>
-          <CollapsibleTrigger className="flex w-full justify-between items-center pr-4">
-            <CardTitle className="p-4">Bearing Details</CardTitle>
-            <ChevronDown className="w-3.5 h-3.5" />
-          </CollapsibleTrigger>
-          <CollapsibleContent>
-            <CardContent className="flex flex-col gap-2 text-sm">
-              <div className="flex gap-2">
-                <label htmlFor="bearing_lubric_type" className="w-[200px]">
-                  Lubric Type
-                </label>
-                <Input
-                  id="bearing_lubric_type"
-                  value={pumpDetail?.bearing_lubric_type ?? ""}
-                  className="h-6"
-                  readOnly
-                />
-              </div>
-              <div className="flex gap-2">
-                <label htmlFor="bearing_lubric_brand" className="w-[200px]">
-                  Lubric Brand
-                </label>
-                <Input
-                  id="bearing_lubric_brand"
-                  value={pumpDetail?.bearing_lubric_brand ?? ""}
-                  className="h-6"
-                  readOnly
-                />
-              </div>
-              <div className="flex gap-2">
-                <label htmlFor="bearing_lubric_no" className="w-[200px]">
-                  Lubric No.
-                </label>
-                <Input
-                  id="bearing_lubric_no"
-                  value={pumpDetail?.bearing_lubric_no ?? ""}
-                  className="h-6"
-                  readOnly
-                />
-              </div>
-              <div className="flex gap-2">
-                <label htmlFor="oil_seal" className="w-[200px]">
-                  Oil Seal
-                </label>
-                <Input
-                  id="oil_seal"
-                  value={pumpDetail?.oil_seal ?? ""}
-                  className="h-6"
-                  readOnly
-                />
-              </div>
-              <div className="flex gap-2">
-                <label htmlFor="bearing_nde_one" className="w-[200px]">
-                  Bearing NDE 1
-                </label>
-                <Input
-                  id="bearing_nde_one"
-                  value={pumpDetail?.bearing_nde_one ?? ""}
-                  className="h-6"
-                  readOnly
-                />
-              </div>
-              <div className="flex gap-2">
-                <label htmlFor="bearing_nde_two" className="w-[200px]">
-                  Bearing NDE 2
-                </label>
-                <Input
-                  id="bearing_nde_two"
-                  value={pumpDetail?.bearing_nde_two ?? ""}
-                  className="h-6"
-                  readOnly
-                />
-              </div>
-              <div className="flex gap-2">
-                <label htmlFor="rotation_de" className="w-[200px]">
-                  Rotation DE
-                </label>
-                <Input
-                  id="rotation_de"
-                  value={pumpDetail?.rotation_de ?? ""}
-                  className="h-6"
-                  readOnly
-                />
-              </div>
-              <div className="flex gap-2">
-                <label htmlFor="bearing_de_one" className="w-[200px]">
-                  Bearing DE 1
-                </label>
-                <Input
-                  id="bearing_de_one"
-                  value={pumpDetail?.bearing_de_one ?? ""}
-                  className="h-6"
-                  readOnly
-                />
-              </div>
-              <div className="flex gap-2">
-                <label htmlFor="bearing_de_two" className="w-[200px]">
-                  Bearing DE 2
-                </label>
-                <Input
-                  id="bearing_de_two"
-                  value={pumpDetail?.bearing_de_two ?? ""}
-                  className="h-6"
-                  readOnly
-                />
-              </div>
-              <div className="flex gap-2">
-                <label htmlFor="bearing_last_chg_dt" className="w-[200px]">
-                  Last Bearing Change Date
-                </label>
-                <Input
-                  id="bearing_last_chg_dt"
-                  value={pumpDetail?.bearing_last_chg_dt ?? ""}
-                  className="h-6"
-                  readOnly
-                />
-              </div>
-            </CardContent>
-          </CollapsibleContent>
-        </Collapsible>
-      </Card>
+        {SECTIONS.slice(2, 4).map((s, i) => (
+          <FieldsSection key={s.id} section={s} pump={pump} number={i + 3} />
+        ))}
+        <div className="grid gap-4 lg:grid-cols-2">
+          {SECTIONS.slice(4).map((s, i) => (
+            <FieldsSection key={s.id} section={s} pump={pump} number={i + 5} />
+          ))}
+        </div>
+      </div>
     </div>
   );
-};
+}
 
 export const Route = createFileRoute("/_auth/pump/pump_detail")({
-  component: PumpDetail,
+  component: PumpDetailPage,
   validateSearch: (search: { id: string }) => {
     return { id: search.id || null };
   },
