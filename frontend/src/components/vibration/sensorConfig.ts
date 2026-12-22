@@ -18,18 +18,18 @@ export type Plane = "horizontal" | "axial" | "vertical";
 
 // Which sensor axis actually points along the pump shaft (axial), and the angle
 // the sensor was clamped at around the shaft when measuring the radial plane.
-// θ is read on the pump END VIEW: 0° = right side, 90° = top, 180° = left.
-// (Bottom / 270° is not offered: it reads exactly like 90°. An old saved 270 falls back to 90.)
+// θ is read on the pump END VIEW: 0° = right side, 90° = top, 180° = left, 270° = bottom.
+// 270° maps the axes like 90° (only the sign flips, and RMS ignores sign).
 // At 90 the radial axis "opposite" axialAxis reads Horizontal and Z reads
 // Vertical; at 0/180 that's swapped (see Horizontal = r1·sinθ − Z·cosθ /
 // Vertical = Z·sinθ + r1·cosθ — at these four angles sin/cos are 0 or ±1, so
 // each of H/V is always exactly one raw axis, never a blend of two).
 export interface VibrationSensorConfig {
   axialAxis: "x" | "y";
-  angle: 0 | 90 | 180;
+  angle: 0 | 90 | 180 | 270;
 }
 
-export const SENSOR_ANGLES = [0, 90, 180] as const;
+export const SENSOR_ANGLES = [0, 90, 180, 270] as const;
 
 export const DEFAULT_VIBRATION_SENSOR_CONFIG: VibrationSensorConfig = {
   axialAxis: "y",
@@ -39,7 +39,7 @@ export const DEFAULT_VIBRATION_SENSOR_CONFIG: VibrationSensorConfig = {
 /** Which raw sensor axis ends up in each plane for a given placement. */
 export function getAxisMapping(config: VibrationSensorConfig): Record<Plane, RawAxis> {
   const radial1: RawAxis = config.axialAxis === "y" ? "x" : "y";
-  const isNormalQuadrant = config.angle === 90;
+  const isNormalQuadrant = config.angle === 90 || config.angle === 270;
   return {
     axial: config.axialAxis,
     horizontal: isNormalQuadrant ? radial1 : "z",

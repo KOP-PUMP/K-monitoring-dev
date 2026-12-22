@@ -62,11 +62,13 @@ const ANGLE_NOTES: Record<number, string> = {
   0: "ด้านขวา",
   90: "บน · ปกติ",
   180: "ด้านซ้าย",
+  270: "ด้านล่าง",
 };
 const POS_TEXT: Record<number, string> = {
   0: "ด้านขวา",
   90: "ด้านบน",
   180: "ด้านซ้าย",
+  270: "ด้านล่าง",
 };
 
 export function VibrationPointDialog({
@@ -227,7 +229,7 @@ function PlacementStep({
           <span>Z = แกนสตัด ชี้ออกจากเพลาเสมอ</span>
           <span>สีแกน = Plane หลังสลับ (H ฟ้า · A เขียว · V ส้ม)</span>
         </div>
-        <div className="grid grid-cols-3 gap-1.5">
+        <div className="grid grid-cols-4 gap-1.5">
           {SENSOR_ANGLES.map((a) => {
             const on = draft.angle === a;
             return (
