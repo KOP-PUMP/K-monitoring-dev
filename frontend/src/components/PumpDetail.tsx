@@ -221,8 +221,16 @@ export default function PumpList({ editId }: { editId?: string } = {}) {
   const companyQuery = useGetAllCompaniesDetail();
   const pump = (isEdit ? pumpQuery.data : undefined) as Record<string, any> | undefined;
 
+  // Edit: wait for FRESH pump data. Data remembered from an earlier visit would show at once
+  // and then be silently replaced when the background refetch lands (no loading sign, and
+  // anything typed in between would be wiped), so treat "not fetched since this page
+  // opened" as still loading.
+  const pumpLoad = {
+    ...pumpQuery,
+    isLoading: pumpQuery.isLoading || (pumpQuery.isFetching && !pumpQuery.isFetchedAfterMount),
+  };
   const loaders = [
-    ...(isEdit ? [{ label: "Pump", query: pumpQuery }] : []),
+    ...(isEdit ? [{ label: "Pump", query: pumpLoad }] : []),
     { label: "Units", query: unitQuery },
     { label: "Lists", query: lovQuery },
     { label: "Media", query: mediaQuery },
@@ -258,10 +266,11 @@ export default function PumpList({ editId }: { editId?: string } = {}) {
     [mediaQuery.data],
   );
 
-  /* load the pump */
+  /* load the pump — fresh data only, and never over changes the user has started */
+  const freshPump = pumpQuery.isFetchedAfterMount ? pump : undefined;
   React.useEffect(() => {
-    if (pump) form.reset(toForm(pump));
-  }, [pump, form]);
+    if (freshPump && !form.formState.isDirty) form.reset(toForm(freshPump));
+  }, [freshPump, form]);
 
   /* photo */
   const [photo, setPhoto] = React.useState<File | null>(null);
@@ -366,13 +375,13 @@ export default function PumpList({ editId }: { editId?: string } = {}) {
   // Edit: draw the curve for the saved duty point (keeps the saved numbers).
   const loadedFor = React.useRef<string | null>(null);
   React.useEffect(() => {
-    if (!pump || !editId || loadedFor.current === editId) return;
+    if (!freshPump || !editId || loadedFor.current === editId) return;
     loadedFor.current = editId;
-    const v = toForm(pump) as any;
+    const v = toForm(freshPump) as any;
     setCalcKey(JSON.stringify(CALC_INPUTS.map((k) => v[k])));
     if (CALC_REQUIRED.every((k) => String(v[k] ?? "").trim())) runCalc(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pump]);
+  }, [freshPump]);
 
   /* ---------------- catalogue picks */
   const setMany = (vals: Record<string, string | undefined | null>) => {

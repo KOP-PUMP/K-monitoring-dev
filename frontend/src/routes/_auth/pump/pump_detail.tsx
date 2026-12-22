@@ -1,6 +1,7 @@
 import * as React from "react";
 import { createFileRoute, Link, useSearch } from "@tanstack/react-router";
 import { ArrowLeft, Building2, FileText, Gauge, MapPin, Pencil, Wrench } from "lucide-react";
+import { PumpPhoto } from "@/components/pump/PumpPhoto";
 
 import { Button } from "@/components/ui/button";
 import { HeadFlowGraph } from "@/components/chart/HeadFlowGraph";
@@ -11,7 +12,6 @@ import { useGetPumpDetail } from "@/hook/pump/pump";
 import { useGetCalPumpData } from "@/hook/factory_curve/factory_curve";
 import { useGetEngineerReportCheck } from "@/hook/engineer/engineer";
 import { cn } from "@/lib/utils";
-import pumpImage from "/pump_img/36 125X100-400 C34 XXD.png";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -508,13 +508,12 @@ function PumpDetailPage() {
 
       {/* Summary */}
       <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-[minmax(0,320px)_minmax(0,1fr)_minmax(0,1.5fr)]">
-        <div className="flex h-56 items-center justify-center overflow-hidden rounded-xl border border-border/70 bg-white xl:h-auto xl:min-h-56">
-          <img
-            src={pump.pump_image || pumpImage}
-            alt={`Photo of ${title}`}
-            className="max-h-full max-w-full object-contain"
-          />
-        </div>
+        <PumpPhoto
+          src={pump.pump_image}
+          alt={`Photo of ${title}`}
+          editId={id ?? ""}
+          className="h-56 rounded-xl border border-border/70 xl:h-auto xl:min-h-56"
+        />
         <div className="flex flex-col rounded-xl border border-border/70 bg-card p-5 text-foreground shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
           <div className="flex items-start justify-between gap-3">
             <div>

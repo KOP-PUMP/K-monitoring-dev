@@ -90,6 +90,20 @@ const PAGE_SIZES = [5, 10, 20, 50];
 
 const text = (v: unknown) => (v === null || v === undefined ? "" : String(v));
 
+/** Hidden helper column: last change = updated_at, else created_at. Default sort, newest first. */
+const LATEST_ID = "__latest";
+const stamp = (v: unknown) => {
+  const t = v ? new Date(String(v)).getTime() : NaN;
+  return Number.isNaN(t) ? 0 : t;
+};
+const fmtDate = (v: unknown) => {
+  if (!v) return "-";
+  const d = new Date(String(v));
+  return Number.isNaN(d.getTime())
+    ? String(v)
+    : d.toLocaleString("en-GB", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
+};
+
 const facetFilter: FilterFn<any> = (row, id, value: string[]) =>
   !value?.length || value.includes(text(row.getValue(id)));
 
@@ -237,24 +251,55 @@ export function DataTable({
   emptyAction,
 }: DataTableProps) {
   const rows = React.useMemo(() => (Array.isArray(data) ? data : []), [data]);
-  const [sorting, setSorting] = React.useState<SortingState>([]);
+  const hasKey = React.useCallback(
+    (k: string) => rows.some((r: any) => r && r[k] !== null && r[k] !== undefined && r[k] !== ""),
+    [rows],
+  );
+  const hasDates = hasKey("updated_at") || hasKey("created_at");
+  // Newest change first until the user picks another sort.
+  const [sorting, setSorting] = React.useState<SortingState>([{ id: LATEST_ID, desc: true }]);
   const [columnFilters, setColumnFilters] = React.useState<ColumnFiltersState>([]);
   const [globalFilter, setGlobalFilter] = React.useState("");
   const [columnVisibility, setColumnVisibility] = React.useState<VisibilityState>(
     () =>
       Object.fromEntries(
-        [...(visible == "" ? [] : AUDIT_COLUMNS), ...hiddenColumns].map((c) => [c, false]),
+        [...(visible == "" ? [] : AUDIT_COLUMNS), ...hiddenColumns, LATEST_ID].map((c) => [c, false]),
       ),
   );
 
   const facetIds = React.useMemo(() => facets.map((f) => f.column), [facets]);
-  const tableColumns = React.useMemo(
-    () =>
-      (columns as ExtendedColumnDef<any>[]).map((c) => {
-        const id = (c as any).accessorKey ?? c.id;
-        return facetIds.includes(id) ? { ...c, filterFn: facetFilter } : c;
-      }),
-    [columns, facetIds],
+  const tableColumns = React.useMemo(() => {
+    const cols = (columns as ExtendedColumnDef<any>[]).map((c) => {
+      const id = (c as any).accessorKey ?? c.id;
+      return facetIds.includes(id) ? { ...c, filterFn: facetFilter } : c;
+    });
+    if (!hasDates) return cols;
+    // Created / Updated: added when the data has them and the page didn't define its own.
+    // Hidden by default (AUDIT_COLUMNS); switch on from "Columns".
+    const have = new Set(cols.map((c) => (c as any).accessorKey ?? c.id));
+    const dateCol = (key: string, label: string): ExtendedColumnDef<any> => ({
+      id: key,
+      accessorFn: (r: any) => stamp(r?.[key]),
+      label,
+      cell: ({ row }) => <span className="whitespace-nowrap">{fmtDate((row.original as any)?.[key])}</span>,
+    });
+    const extra: ExtendedColumnDef<any>[] = [];
+    if (hasKey("created_at") && !have.has("created_at")) extra.push(dateCol("created_at", "Created"));
+    if (hasKey("updated_at") && !have.has("updated_at")) extra.push(dateCol("updated_at", "Updated"));
+    extra.push({
+      id: LATEST_ID,
+      accessorFn: (r: any) => Math.max(stamp(r?.updated_at), stamp(r?.created_at)),
+      enableHiding: false,
+      header: () => null,
+      cell: () => null,
+    } as ExtendedColumnDef<any>);
+    // keep a right-sticky actions column last
+    const actionsAt = cols.findIndex((c) => c.sticky === "right");
+    return actionsAt >= 0 ? [...cols.slice(0, actionsAt), ...extra, ...cols.slice(actionsAt)] : [...cols, ...extra];
+  }, [columns, facetIds, hasDates, hasKey]);
+  const sortState = React.useMemo(
+    () => (hasDates ? sorting : sorting.filter((s) => s.id !== LATEST_ID)),
+    [sorting, hasDates],
   );
 
   const searchKeys: string[] = React.useMemo(() => {
@@ -288,7 +333,7 @@ export function DataTable({
     getFilteredRowModel: getFilteredRowModel(),
     onColumnVisibilityChange: setColumnVisibility,
     autoResetPageIndex: true,
-    state: { sorting, columnFilters, columnVisibility, globalFilter },
+    state: { sorting: sortState, columnFilters, columnVisibility, globalFilter },
     initialState: { pagination: { pageSize } },
   });
 

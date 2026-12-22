@@ -1,4 +1,5 @@
 import * as React from "react";
+import { PumpPhoto } from "@/components/pump/PumpPhoto";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { DataTable, DataTableFacet } from "@/components/table/DataTable";
 import { PumpStatusBadge, pumpStatusTone } from "@/components/table/PumpStatusBadge";
@@ -33,6 +34,7 @@ import { ExtendedColumnDef } from "@/types/table";
 /** Fields of GET /pump/pump_detail used by this table. */
 type PumpRow = {
   pump_id: number | string;
+  pump_image?: string | null;
   pump_code_name?: string | null;
   tag_no?: string | null;
   pump_status?: string | null;
@@ -108,6 +110,19 @@ function TotalPump() {
             main={row.original.pump_code_name}
             sub={row.original.tag_no ? `Tag ${row.original.tag_no}` : null}
             width="max-w-[206px]"
+          />
+        ),
+      },
+      {
+        id: "pump_image",
+        label: "Image",
+        enableSorting: false,
+        cell: ({ row }) => (
+          <PumpPhoto
+            size="thumb"
+            src={row.original.pump_image}
+            alt={`Photo of ${row.original.pump_code_name ?? "pump"}`}
+            className="h-12 w-16 rounded-md border border-border/60"
           />
         ),
       },
