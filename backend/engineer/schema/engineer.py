@@ -331,6 +331,11 @@ class EngineerReportCheckResult_schema(Schema):
     a_pump_remark : Optional[str] = None
     a_motor_suggest : Optional[str] = None
     a_motor_remark : Optional[str] = None
+    overall_assessment : Optional[str] = None
+    summary_text : Optional[str] = None
+    recommendations : Optional[str] = None
+    next_inspection : Optional[str] = None
+    inspector_position : Optional[str] = None
 
 class EngineerReportCheckResultSubmit_schema(Schema):
     check_id : Optional[str] = None

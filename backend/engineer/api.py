@@ -77,6 +77,17 @@ class ReportController:
             print("start get report instance")
             report_check_data = model_to_dict(report_check_instance)
             payload_dict = payload.dict()
+            # For the PDF header/approval: model_to_dict() skips the non-editable
+            # created_at; inspector = whoever created the check; revision = how
+            # many reports were already issued for this check.
+            report_check_data["created_at"] = report_check_instance.created_at
+            inspector = UserProfile.objects.filter(user__user_email=report_check_instance.created_by).select_related("user").first()
+            report_check_data["inspector_name"] = (
+                (inspector.user_name if inspector and inspector.user_name else None)
+                or (inspector.user.user_username if inspector else None)
+                or (report_check_instance.created_by or "").split("@")[0]
+            )
+            report_check_data["revision"] = EngineerReport.objects.filter(report_check_id=report_check_instance).count()
             
             print("Start get all data")
             print("get data cal")

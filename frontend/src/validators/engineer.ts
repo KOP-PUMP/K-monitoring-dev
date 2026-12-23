@@ -302,4 +302,10 @@ export const EngineerReportCheckResultSchema = z.object({
     a_pump_remark : z.string().optional(),
     a_motor_suggest : z.string().optional(),
     a_motor_remark : z.string().optional(),
+    // Report summary (section 6) — engineer-typed, all optional.
+    overall_assessment : z.string().optional(),
+    summary_text : z.string().optional(),
+    recommendations : z.string().optional(),
+    next_inspection : z.string().optional(),
+    inspector_position : z.string().optional(),
 })

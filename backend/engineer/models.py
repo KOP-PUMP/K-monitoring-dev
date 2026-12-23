@@ -370,6 +370,15 @@ class EngineerReportCheckResult(models.Model):
     a_pump_remark = models.TextField(max_length=100, blank=True, null=True)
     a_motor_suggest = models.TextField(max_length=100, blank=True, null=True)
     a_motor_remark = models.TextField(max_length=100, blank=True, null=True)
+    # Report summary — typed by the engineer (Report Edit section 6) for page 1
+    # of the PDF. All optional; anything empty is left out of the PDF.
+    # overall_assessment: '' | 'ok' | 'warn' | 'bad'
+    # recommendations: JSON list of {"priority": str, "text": str}
+    overall_assessment = models.CharField(max_length=10, blank=True, null=True)
+    summary_text = models.TextField(blank=True, null=True)
+    recommendations = models.TextField(blank=True, null=True)
+    next_inspection = models.CharField(max_length=100, blank=True, null=True)
+    inspector_position = models.CharField(max_length=100, blank=True, null=True)
 
     class Meta:
         db_table = 'tbl_engineer_report_check_result'

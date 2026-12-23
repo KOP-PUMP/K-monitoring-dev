@@ -1,8 +1,6 @@
 import base64
-import os
 import re
 from collections import defaultdict
-from datetime import datetime
 from io import BytesIO
 
 import matplotlib
@@ -10,34 +8,9 @@ matplotlib.use("Agg")  # headless — no display server available on the server
 import matplotlib.pyplot as plt
 import numpy as np
 
-from django.template.loader import render_to_string
-from weasyprint import HTML
+from engineer.report_pdf_v2 import render_report_pdf
 
 
-# Report letterhead — this is Plant Equipment's own issuing-company info (the
-# report author), not the customer's — sourced from the company's own
-# engineer_form.xlsx template (cell C2/B3 on its report sheets), and is the
-# same on every report so it's a fixed constant rather than per-report data.
-_ISSUER_COMPANY_NAME = "PLANT EQUIPMENT CO., LTD."
-_ISSUER_COMPANY_ADDRESS = (
-    "1312/1-2 Soi Anamai Ngamcharone 25, Ta Karm, Bangkhuntien, "
-    "Bangkok 10150 Thailand  Tel. (662) 490-4900  Fax (662) 490-4909"
-)
-
-
-def _load_logo_data_uri():
-    """Base64 data URI for the company logo, read once at import time from
-    report_assets/logo.jpeg (extracted from engineer_form.xlsx)."""
-    logo_path = os.path.join(os.path.dirname(__file__), "report_assets", "logo.jpeg")
-    try:
-        with open(logo_path, "rb") as f:
-            encoded = base64.b64encode(f.read()).decode("ascii")
-        return f"data:image/jpeg;base64,{encoded}"
-    except OSError:
-        return None
-
-
-_LOGO_DATA_URI = _load_logo_data_uri()
 
 
 def _eff_sort_key(label):
@@ -265,47 +238,10 @@ _RUNNING_CHECKLIST_EXTRA_BY_TYPE["Metering Mechanical"] = _RUNNING_CHECKLIST_EXT
 # Submersible has no extra running-check items in the original mapper.
 
 
-def _verdict_class(text):
-    """Classify a check-suggest string as ok/warn/neutral, for the PDF's colored badge.
-
-    All 6 auto-computed checks in check_condition.py build their Suggest text
-    starting with a fixed Thai prefix — "คำเตือน" for the failing branch,
-    "อยู่ในเกณฑ์ปกติ" for the passing one — specifically so this can classify
-    by prefix instead of guessing from freeform keywords. Result itself is a
-    plain factual description with no verdict prefix. The English markers
-    below are a fallback only, for any older/unrefactored text."""
-    if not text:
-        return "neutral"
-    if text.startswith("คำเตือน"):
-        return "warn"
-    if text.startswith("อยู่ในเกณฑ์ปกติ"):
-        return "ok"
-    lowered = text.lower()
-    if lowered.startswith("warning") or lowered.startswith("caution"):
-        return "warn"
-    warn_markers = (
-        "over normal range", "more than", "error", "not implemented",
-        "flow lower than 30", "flow over than 110",
-    )
-    if any(marker in lowered for marker in warn_markers):
-        return "warn"
-    if any(marker in lowered for marker in ("within normal", "normal length", "witnin")):
-        return "ok"
-    return "neutral"
-
-
-def _fmt_4digit(value):
-    """Round a raw vibration/temperature reading to 4 decimal places, dropping
-    trailing zeros (1.2000 -> 1.2, 45.0 -> 45) so the compact table columns
-    don't overflow with whatever precision the source data happened to carry.
-    Non-numeric values (dates, verdict text, blank) pass through unchanged."""
-    try:
-        return f"{round(float(value), 4):g}"
-    except (TypeError, ValueError):
-        return value
-
 
 class PDFReportBuilder:
+    """Renders the pump inspection report PDF (layout v2, see report_pdf_v2.py)."""
+
     def __init__(self, pump_data, report_check_data, data_cal_dict, data_vibe_dict, data_visual_dict, data_result_dict, curve_result=None):
         self.pump_data = pump_data or {}
         self.report_check_data = report_check_data or {}
@@ -315,227 +251,21 @@ class PDFReportBuilder:
         self.data_result_dict = data_result_dict or {}
         self.curve_result = curve_result
 
-    def _checklist(self, base_items, extra_items):
-        items = []
-        for key, label in base_items + extra_items:
-            items.append({
-                "label": label,
-                "check": self.data_visual_dict.get(f"{key}_check", ""),
-                "remark": self.data_visual_dict.get(f"{key}_remark", ""),
-            })
-        return items
-
-    def _vibration_matrix_rows(self, positions):
-        """Transposed matrix — one column per (equipment, side) position, e.g.
-        Pump NDE / Pump DE / Motor NDE / Motor DE all in one combined table.
-        Temp and Measured date come first, then Velocity/Acceleration/
-        Displacement grouped by axis, each axis row for Velocity/Acceleration
-        immediately followed by its own Result row (Displacement has no
-        Result field on the model, so it never gets one)."""
-        v = self.data_vibe_dict
-        r = self.data_result_dict
-        # standalone=True: these two rows have no group/sub split (unlike the
-        # axis rows below), so their label cell spans both label columns —
-        # without this they'd render one cell short and every value would
-        # shift left by a column, silently dropping the last position's cell.
-        rows = [
-            {"standalone": True, "sub": "Temp.", "values": [_fmt_4digit(v.get(f"temp_{k}", "")) for k, _ in positions]},
-            {"standalone": True, "sub": "Measured", "values": [v.get(f"{k}_x_date", "") for k, _ in positions]},
-        ]
-        for measure, group_label, has_result in (
-            ("v", "Velocity (mm/s)", True), ("a", "Acceleration (m/s²)", True), ("d", "Displacement (µm)", False),
-        ):
-            group_span = 6 if has_result else 3
-            for i, (axis_key, axis_label) in enumerate((("h", "Horizontal"), ("v", "Vertical"), ("a", "Axial"))):
-                rows.append({
-                    "group": group_label if i == 0 else None,
-                    "group_rowspan": group_span if i == 0 else 0,
-                    "sub": axis_label,
-                    "values": [_fmt_4digit(v.get(f"{measure}_{k}_{axis_key}", "")) for k, _ in positions],
-                })
-                if has_result:
-                    rows.append({
-                        "group": None, "group_rowspan": 0, "sub": "Result", "is_result": True,
-                        "values": [r.get(f"{measure}_{k}_{axis_key}_result", "") for k, _ in positions],
-                    })
-        return rows
-
-    def _build_context(self):
+    def _checklist_keys(self):
+        """(stand-still keys, running keys) shown for this pump type."""
         pump_type = self.pump_data.get("pump_type_name", "")
-        general_extra = _GENERAL_CHECKLIST_BY_TYPE.get(pump_type, [])
-        running_extra = _RUNNING_CHECKLIST_EXTRA_BY_TYPE.get(pump_type, [])
-
-        updated_at = self.report_check_data.get("updated_at")
-        updated_at_str = f"{updated_at:%Y-%m-%d %H:%M:%S}" if updated_at else ""
-
-        r = self.data_result_dict
-
-        # One combined table (Pump NDE/DE + Motor NDE/DE as 4 columns), matching
-        # the original report layout — not two separate Pump/Motor tables.
-        vibration_positions = [
-            ("pump_nde", "NDE"), ("pump_de", "DE"),
-            ("motor_nde", "NDE"), ("motor_de", "DE"),
-        ]
-        vibration_rows = self._vibration_matrix_rows(vibration_positions)
-
-        return {
-            "report_title": "Engineer Pump Inspection Report",
-            "company_name": self.pump_data.get("company_name_en", ""),
-            "company_logo": _LOGO_DATA_URI,
-            "issuer_company_name": _ISSUER_COMPANY_NAME,
-            "issuer_company_address": _ISSUER_COMPANY_ADDRESS,
-            "tag_no": self.pump_data.get("tag_no", ""),
-            "serial_no": self.pump_data.get("serial_no", ""),
-            "today": datetime.now().strftime("%Y-%m-%d"),
-            "updated_at": updated_at_str,
-            "doc_customer": self.report_check_data.get("doc_customer", ""),
-            "doc_no": self.report_check_data.get("doc_no", ""),
-            "doc_number_engineer": self.report_check_data.get("doc_number_engineer", ""),
-
-            "pump_brand": self.pump_data.get("pump_brand", ""),
-            "pump_model": self.pump_data.get("pump_model", ""),
-            "pump_stage": self.pump_data.get("pump_stage", ""),
-            "pump_speed": self.pump_data.get("pump_speed", ""),
-            "pump_type": pump_type,
-            "media_name": self.pump_data.get("media_name", ""),
-            "media_density": self.pump_data.get("media_density", ""),
-            "media_viscosity": self.pump_data.get("media_viscosity", ""),
-            "media_viscosity_unit": self.pump_data.get("media_viscosity_unit", ""),
-            "pump_max_temp": self.pump_data.get("pump_max_temp", ""),
-            "suction_pipe_id": self.pump_data.get("suction_pipe_id", ""),
-            "discharge_pipe_id": self.pump_data.get("discharge_pipe_id", ""),
-            "motor_brand": self.pump_data.get("motor_brand", ""),
-            "motor_model": self.pump_data.get("motor_model", ""),
-            "motor_serial_no": self.pump_data.get("motor_serial_no", ""),
-            "voltage": self.pump_data.get("voltage", ""),
-            "suggest_motor": self.pump_data.get("suggest_motor", ""),
-            "vapor_pressure": self.pump_data.get("vapor_pressure", ""),
-
-            "flow_ope": self.data_cal_dict.get("flow_ope", ""),
-            "suction_pres_ope": self.data_cal_dict.get("suction_pres_ope", ""),
-            "discharge_pres_ope": self.data_cal_dict.get("discharge_pres_ope", ""),
-            "diff_pres_ope": self.data_cal_dict.get("diff_pres_ope", ""),
-            "head_ope": self.data_cal_dict.get("head_ope", ""),
-            "motor_power": self.data_cal_dict.get("motor_power", ""),
-            "test_speed": self.data_cal_dict.get("test_speed", ""),
-            "hyd_power_measure": self.data_cal_dict.get("hyd_power_measure", ""),
-            "liquid_temp": self.data_cal_dict.get("liquid_temp", ""),
-            "liquid_temp_unit": self.data_cal_dict.get("liquid_temp_unit", ""),
-            "npsha_actual": self.data_cal_dict.get("npsha_actual", ""),
-            "npsha": self.data_cal_dict.get("npsha", ""),
-
-            "operating_point_left": self._operating_point_items()[:11],
-            "operating_point_right": self._operating_point_items()[11:],
-            "cal_remarks": self.data_cal_dict.get("remarks", ""),
-
-            "vibration_rows": vibration_rows,
-            "env_vibration": self.data_vibe_dict.get("env_vibration", ""),
-            "general_checklist": self._checklist(_GENERAL_CHECKLIST_BASE, general_extra),
-            "running_checklist": self._checklist(_RUNNING_CHECKLIST_BASE, running_extra),
-            "visual_remarks": self.data_visual_dict.get("remarks_check", ""),
-
-            # Suggest and Remark are two distinct things, not one blob: Suggest
-            # is the engineer's own free-text recommendation, Remark is a
-            # separate manual note — keep them on their own labeled lines
-            # rather than concatenating them into one string.
-            "range_30_110_result": r.get("range_30_110_result", ""),
-            "range_30_110_class": _verdict_class(r.get("range_30_110_suggest", "")),
-            "range_30_110_suggest": r.get("range_30_110_suggest", ""),
-            "range_30_110_remark": r.get("range_30_110_remark", ""),
-
-            "pump_standard_result": r.get("pump_standard_result", ""),
-            "pump_standard_class": _verdict_class(r.get("pump_standard_suggest", "")),
-            "pump_standard_suggest": r.get("pump_standard_suggest", ""),
-            "pump_standard_remark": r.get("pump_standard_remark", ""),
-
-            "npshr_npsha_result": r.get("npshr_npsha_result", ""),
-            "npshr_npsha_class": _verdict_class(r.get("npshr_npsha_suggest", "")),
-            "npshr_npsha_suggest": r.get("npshr_npsha_suggest", ""),
-            "npshr_npsha_remark": r.get("npshr_npsha_remark", ""),
-
-            "power_result": r.get("power_result", ""),
-            "power_class": _verdict_class(r.get("power_suggest", "")),
-            "power_suggest": r.get("power_suggest", ""),
-            "power_remark": r.get("power_remark", ""),
-
-            "fluid_temp_result": r.get("fluid_temp_result", ""),
-            "fluid_temp_class": _verdict_class(r.get("fluid_temp_suggest", "")),
-            "fluid_temp_suggest": r.get("fluid_temp_suggest", ""),
-            "fluid_temp_remark": r.get("fluid_temp_remark", ""),
-
-            "bearing_temp_result": r.get("bearing_temp_result", ""),
-            "bearing_temp_class": _verdict_class(r.get("bearing_temp_suggest", "")),
-            "bearing_temp_suggest": r.get("bearing_temp_suggest", ""),
-            "bearing_temp_remark": r.get("bearing_temp_remark", ""),
-
-            # Standalone free-text suggestion fields — no computed counterpart,
-            # the engineer just types a note per category. Power and Bearing
-            # Temp. are deliberately NOT here even though the model has
-            # power_suggest/bearing_temp_suggest columns — those are now
-            # auto-populated by report_check_cal() and shown next to their
-            # own result block above, not as a manual freeform note.
-            "general_suggest_items": [
-                {"label": "Speed", "suggest": r.get("speed_suggest", "")},
-                {"label": "Flow", "suggest": r.get("flow_suggest", "")},
-                {"label": "NPSHr", "suggest": r.get("npshr_suggest", "")},
-                {"label": "Velocity", "suggest": r.get("velocity_suggest", "")},
-                {"label": "Boiling Point", "suggest": r.get("boiling_point_suggest", "")},
-                {"label": "Current", "suggest": r.get("current_suggest", "")},
-                {"label": "API", "suggest": r.get("api_suggest", "")},
-                {"label": "Buffer", "suggest": r.get("buffer_suggest", "")},
-                {"label": "Bearing", "suggest": r.get("bearing_suggest", "")},
-                {"label": "Vibration", "suggest": r.get("vibration_suggest", "")},
-            ],
-
-            # Labels here are copied verbatim from the Result tab's own form —
-            # v_pump_suggest and a_pump_suggest are BOTH literally labeled
-            # "Pump Suggest" there (the form doesn't distinguish velocity vs.
-            # acceleration in that label), so this list keeps the same
-            # duplicate wording rather than inventing a clearer one.
-            "vibration_suggest_items": [
-                {"label": "Pump Suggest", "suggest": r.get("v_pump_suggest", ""), "remark": r.get("v_pump_remark", "")},
-                {"label": "Motor Suggest", "suggest": r.get("v_motor_suggest", ""), "remark": r.get("v_motor_remark", "")},
-                {"label": "Pump Suggest", "suggest": r.get("a_pump_suggest", ""), "remark": r.get("a_pump_remark", "")},
-                {"label": "Motor Acceleration Suggest", "suggest": r.get("a_motor_suggest", ""), "remark": r.get("a_motor_remark", "")},
-            ],
-
-            "curve_chart": render_curve_chart(self.curve_result),
-        }
-
-    def _operating_point_items(self):
-        c = self.data_cal_dict
-
-        def kv(label, value_key, unit_key=None):
-            value = c.get(value_key, "")
-            unit = c.get(unit_key, "") if unit_key else ""
-            return {"label": label, "value": f"{value} {unit}".strip() if value not in (None, "") else ""}
-
-        return [
-            kv("Test Speed", "test_speed", "test_speed_unit"),
-            kv("Operation Flow", "flow_ope", "flow_ope_unit"),
-            kv("Suction Pressure", "suction_pres_ope", "suction_pres_ope_unit"),
-            kv("Discharge Pressure", "discharge_pres_ope", "discharge_pres_ope_unit"),
-            kv("Differential Pressure", "diff_pres_ope", "diff_pres_ope_unit"),
-            kv("Operation Head", "head_ope", "head_ope_unit"),
-            kv("Operation Shut Off Head", "head_shut", "head_shut_unit"),
-            kv("Operation Head Max", "head_max", "head_max_unit"),
-            kv("Bearing Housing Temp.", "bearing_housing_temp", "bearing_housing_temp_unit"),
-            kv("Environment Temperature", "env_temp", "env_temp_unit"),
-            kv("Liquid Temperature", "liquid_temp", "liquid_temp_unit"),
-            kv("Current I1", "current_i1_ope", "current_i1_ope_unit"),
-            kv("Current I2", "current_i2_ope", "current_i2_ope_unit"),
-            kv("Current I3", "current_i3_ope", "current_i3_ope_unit"),
-            kv("Average Current", "i_avg_ope", "i_avg_ope_unit"),
-            kv("Average Voltage", "v_avg_ope", "v_avg_ope_unit"),
-            kv("Motor Power", "motor_power", "motor_power_unit"),
-            kv("Shaft Power", "shaft_ope", "shaft_ope_unit"),
-            kv("Hydraulic Power (Measured)", "hyd_power_measure", "hyd_power_measure_unit"),
-            kv("NPSHa", "npsha"),
-            kv("Actual NPSHa", "npsha_actual", "npsha_actual_unit"),
-            kv("Suction Fluid Velocity", "suction_fluid_velo", "suction_fluid_velo_unit"),
-            kv("Discharge Fluid Velocity", "discharge_fluid_velo", "discharge_fluid_velo_unit"),
-        ]
+        general = _GENERAL_CHECKLIST_BASE + _GENERAL_CHECKLIST_BY_TYPE.get(pump_type, [])
+        running = _RUNNING_CHECKLIST_BASE + _RUNNING_CHECKLIST_EXTRA_BY_TYPE.get(pump_type, [])
+        return [k for k, _ in general], [k for k, _ in running]
 
     def render_pdf(self) -> bytes:
-        html_string = render_to_string("engineer/report_pdf.html", self._build_context())
-        return HTML(string=html_string).write_pdf()
+        return render_report_pdf(
+            pump=self.pump_data,
+            report_check=self.report_check_data,
+            cal=self.data_cal_dict,
+            vibe=self.data_vibe_dict,
+            visual=self.data_visual_dict,
+            result=self.data_result_dict,
+            checklists=self._checklist_keys(),
+            curve_chart=render_curve_chart(self.curve_result),
+        )

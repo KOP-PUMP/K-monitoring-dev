@@ -2,6 +2,7 @@ import { NumberField } from "@/components/form/fields";
 import { FormSection } from "@/components/form/FormSection";
 import { FormLoader } from "@/components/common/FormLoader";
 import { ReportCard, ReportSection, ReportSectionFooter, ReportSectionNav } from "@/components/report/ReportSections";
+import { ReportSummarySection } from "@/components/report/ReportSummarySection";
 import { fieldGridClass } from "@/components/form/utils";
 import { ArrowLeft } from "lucide-react";
 import { createFileRoute } from "@tanstack/react-router";
@@ -200,6 +201,14 @@ function ReportEdit() {
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [reportCheckData?.pump_data, opFlow, opFlowUnit, opHead, hasOperatingPoint]);
+
+  /** Unit list for a group, or a fixed fallback when the group isn't set up in Units. */
+  const unitsOrDefault = (group: string, fallback: string[]) => {
+    const list = handleLOVDataFilter(group, "pump_unit");
+    return list && list.length
+      ? list
+      : fallback.map((v) => ({ product_name: group, value: v, label: v }));
+  };
 
   const handleLOVDataFilter = (name: string, type: string) => {
     if (type === "pump_unit") {
@@ -550,12 +559,16 @@ function ReportEdit() {
   useEffect(() => {
     if (reportCheckData) {
       console.log("report check data", reportCheckData);
+      // Fill from the saved data's keys (the schema), not form.getValues():
+      // the forms have no defaultValues, so before the fields have mounted
+      // getValues() is empty and nothing would be filled (a race with the
+      // other loaders — the page sometimes opened with every field blank).
       const calCheckFormData = engineerReportCheckCalForm.getValues();
       const vibeCheckFormData = engineerReportCheckVibrationForm.getValues();
       const visualCheckFormData = engineerReportCheckVisualForm.getValues();
       const resultCheckFormData = engineerReportCheckResultForm.getValues();
       if (reportCheckData.data_cal.check_id) {
-        for (let key in calCheckFormData) {
+        for (const key of Object.keys(EngineerReportCheckCalSchema.shape)) {
           const formKey = key as keyof typeof calCheckFormData; // Force the type
 
           if (reportCheckData.data_cal[formKey]) {
@@ -567,7 +580,7 @@ function ReportEdit() {
         }
       }
       if (reportCheckData.data_vibe.check_id) {
-        for (let key in vibeCheckFormData) {
+        for (const key of Object.keys(EngineerReportCheckVibrationSchema.shape)) {
           const formKey = key as keyof typeof vibeCheckFormData; // Force the type
 
           if (reportCheckData.data_vibe[formKey]) {
@@ -579,7 +592,7 @@ function ReportEdit() {
         }
       }
       if (reportCheckData.data_visual.check_id) {
-        for (let key in visualCheckFormData) {
+        for (const key of Object.keys(EngineerReportCheckVisualSchema.shape)) {
           const formKey = key as keyof typeof visualCheckFormData; // Force the type
 
           if (reportCheckData.data_visual[formKey]) {
@@ -591,7 +604,7 @@ function ReportEdit() {
         }
       }
       if (reportCheckData.data_result.check_id) {
-        for (let key in resultCheckFormData) {
+        for (const key of Object.keys(EngineerReportCheckResultSchema.shape)) {
           const formKey = key as keyof typeof resultCheckFormData; // Force the type
 
           if (reportCheckData.data_result[formKey]) {
@@ -894,6 +907,7 @@ function ReportEdit() {
           { id: "sec-temperature", label: "Temperature" },
           { id: "sec-visual", label: "Visual check" },
           { id: "sec-result", label: "Result" },
+          { id: "sec-summary", label: "Summary" },
         ]}
       />
       <ReportCard id="sec-operating">
@@ -991,10 +1005,7 @@ function ReportEdit() {
                           unitName="current_i1_ope_unit"
                           label="Current I1"
                           className="flex-1 min-w-[260px]"
-                          unitItems={
-                            handleLOVDataFilter("unit_pressure", "pump_unit") ||
-                            []
-                          }
+                          unitItems={unitsOrDefault("unit_current", ["A"])}
                         />
                         <MeasurementField
                           control={engineerReportCheckCalForm.control}
@@ -1002,10 +1013,7 @@ function ReportEdit() {
                           unitName="current_i2_ope_unit"
                           label="Current I2"
                           className="flex-1 min-w-[260px]"
-                          unitItems={
-                            handleLOVDataFilter("unit_pressure", "pump_unit") ||
-                            []
-                          }
+                          unitItems={unitsOrDefault("unit_current", ["A"])}
                         />
                         <MeasurementField
                           control={engineerReportCheckCalForm.control}
@@ -1013,10 +1021,7 @@ function ReportEdit() {
                           unitName="current_i3_ope_unit"
                           label="Current I3"
                           className="flex-1 min-w-[260px]"
-                          unitItems={
-                            handleLOVDataFilter("unit_pressure", "pump_unit") ||
-                            []
-                          }
+                          unitItems={unitsOrDefault("unit_current", ["A"])}
                         />
                         <MeasurementField
                           control={engineerReportCheckCalForm.control}
@@ -1024,10 +1029,7 @@ function ReportEdit() {
                           unitName="i_avg_ope_unit"
                           label="Average Current"
                           className="flex-1 min-w-[260px]"
-                          unitItems={
-                            handleLOVDataFilter("unit_pressure", "pump_unit") ||
-                            []
-                          }
+                          unitItems={unitsOrDefault("unit_current", ["A"])}
                         />
                         <MeasurementField
                           control={engineerReportCheckCalForm.control}
@@ -1035,10 +1037,7 @@ function ReportEdit() {
                           unitName="v_avg_ope_unit"
                           label="Average Voltage"
                           className="flex-1 min-w-[260px]"
-                          unitItems={
-                            handleLOVDataFilter("unit_pressure", "pump_unit") ||
-                            []
-                          }
+                          unitItems={unitsOrDefault("unit_voltage", ["V"])}
                         />
                         <MeasurementField
                           control={engineerReportCheckCalForm.control}
@@ -2479,6 +2478,18 @@ function ReportEdit() {
                 </div>
                 <ReportSectionFooter label="Save result" />
               </div>
+            </form>
+          </Form>
+      </ReportCard>
+      <ReportCard id="sec-summary">
+          <Form {...engineerReportCheckResultForm}>
+            <form
+              onSubmit={engineerReportCheckResultForm.handleSubmit(handleReportResultSubmit, () =>
+                toast.error("Validation Errors"),
+              )}
+            >
+              <ReportSummarySection form={engineerReportCheckResultForm} />
+              <ReportSectionFooter label="Save summary" note="Saved together with section 5 Result." />
             </form>
           </Form>
       </ReportCard>
