@@ -3,6 +3,7 @@ import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import {
   Activity,
+  CalendarDays,
   ChevronDown,
   ChevronRight,
   ChevronUp,
@@ -71,6 +72,8 @@ const NAV_SECTIONS: NavSection[] = [
         icon: Package,
         match: ["/pump/pump_detail", "/pump/pump_detail_edit", "/pump/detail", "/pump/engineering", "/analytic/report", "/analytic/report_edit", "/analytic/engineering"],
       },
+      // Concept page with sample data, for customer demos.
+      { to: "/pump/maintenance_plan", label: "Maintenance Plan", icon: CalendarDays },
     ],
   },
   {

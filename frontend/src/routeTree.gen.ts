@@ -41,6 +41,7 @@ import { Route as AuthPumpMedialovlistImport } from './routes/_auth/pump/media_l
 import { Route as AuthPumpMedialoveditImport } from './routes/_auth/pump/media_lov_edit'
 import { Route as AuthPumpMateriallovlistImport } from './routes/_auth/pump/material_lov_list'
 import { Route as AuthPumpMaterialloveditImport } from './routes/_auth/pump/material_lov_edit'
+import { Route as AuthPumpMaintenanceplanImport } from './routes/_auth/pump/maintenance_plan'
 import { Route as AuthPumpLovlistImport } from './routes/_auth/pump/lov_list'
 import { Route as AuthPumpLoveditImport } from './routes/_auth/pump/lov_edit'
 import { Route as AuthPumpListeditImport } from './routes/_auth/pump/list_edit'
@@ -204,6 +205,11 @@ const AuthPumpMateriallovlistRoute = AuthPumpMateriallovlistImport.update({
 
 const AuthPumpMaterialloveditRoute = AuthPumpMaterialloveditImport.update({
   path: '/pump/material_lov_edit',
+  getParentRoute: () => AuthRoute,
+} as any)
+
+const AuthPumpMaintenanceplanRoute = AuthPumpMaintenanceplanImport.update({
+  path: '/pump/maintenance_plan',
   getParentRoute: () => AuthRoute,
 } as any)
 
@@ -395,6 +401,13 @@ declare module '@tanstack/react-router' {
       path: '/pump/lov_list'
       fullPath: '/pump/lov_list'
       preLoaderRoute: typeof AuthPumpLovlistImport
+      parentRoute: typeof AuthImport
+    }
+    '/_auth/pump/maintenance_plan': {
+      id: '/_auth/pump/maintenance_plan'
+      path: '/pump/maintenance_plan'
+      fullPath: '/pump/maintenance_plan'
+      preLoaderRoute: typeof AuthPumpMaintenanceplanImport
       parentRoute: typeof AuthImport
     }
     '/_auth/pump/material_lov_edit': {
@@ -601,6 +614,7 @@ export const routeTree = rootRoute.addChildren({
     AuthPumpListeditRoute,
     AuthPumpLoveditRoute,
     AuthPumpLovlistRoute,
+    AuthPumpMaintenanceplanRoute,
     AuthPumpMaterialloveditRoute,
     AuthPumpMateriallovlistRoute,
     AuthPumpMedialoveditRoute,
@@ -661,6 +675,7 @@ export const routeTree = rootRoute.addChildren({
         "/_auth/pump/list_edit",
         "/_auth/pump/lov_edit",
         "/_auth/pump/lov_list",
+        "/_auth/pump/maintenance_plan",
         "/_auth/pump/material_lov_edit",
         "/_auth/pump/material_lov_list",
         "/_auth/pump/media_lov_edit",
@@ -750,6 +765,10 @@ export const routeTree = rootRoute.addChildren({
     },
     "/_auth/pump/lov_list": {
       "filePath": "_auth/pump/lov_list.tsx",
+      "parent": "/_auth"
+    },
+    "/_auth/pump/maintenance_plan": {
+      "filePath": "_auth/pump/maintenance_plan.tsx",
       "parent": "/_auth"
     },
     "/_auth/pump/material_lov_edit": {
