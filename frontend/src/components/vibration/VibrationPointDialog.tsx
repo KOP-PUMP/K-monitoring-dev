@@ -471,11 +471,14 @@ function RecordStep({
   onPickVibeDateChange: (axis: RawAxis, value: string) => void;
   analysisError?: string | null;
 }) {
-  // "YYYY-MM-DD 00:00:00" → local date (Safari can't parse the space-separated form).
+  // "YYYY-MM-DD …" or saved "YYYY/MM/DD …" → local date (Safari can't parse the
+  // space-separated form). An unparsable value gives no date: an Invalid Date
+  // crashes the calendar (RangeError in formatMonthYear).
   const selectedDate = pickDate
     ? (() => {
-        const [y, m, d] = pickDate.slice(0, 10).split("-").map(Number);
-        return new Date(y, m - 1, d);
+        const [y, m, d] = pickDate.slice(0, 10).split(/[-/]/).map(Number);
+        const dt = new Date(y, m - 1, d);
+        return Number.isNaN(dt.getTime()) ? undefined : dt;
       })()
     : undefined;
   const dateLabel = selectedDate?.toLocaleDateString("en-GB") ?? "";

@@ -577,7 +577,9 @@ export function VibrationCheckSection({
     ];
     const selectDate = positions.map(({ position, x, y, z }) => ({
       position,
-      oldestDate: [x, y, z].filter(Boolean).sort()[0] || "",
+      // Saved dates come back as "YYYY/MM/DD HH:mm:ss"; the picker and the
+      // record query use "YYYY-MM-DD HH:mm:ss".
+      oldestDate: ([x, y, z].filter(Boolean).sort()[0] || "").replace(/\//g, "-"),
     }));
 
     const toFetch = positions.filter(({ x, y, z }) => x && y && z);

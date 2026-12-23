@@ -55,7 +55,10 @@ export function CheckField({
           <FormItem className={cn("min-w-0 space-y-1.5", className)}>
             <ReportFieldLabel label={label} required={!optional} optional={optional} />
             <div className="flex gap-2">
-              <Select value={value || undefined} onValueChange={field.onChange}>
+              {/* Ignore "": Radix Select's hidden native <select> fires onValueChange("")
+                when the value is set before its options exist (form filled from
+                saved data on load), which wiped the saved value. See MeasurementField. */}
+              <Select value={value || undefined} onValueChange={(v) => v && field.onChange(v)}>
                 <FormControl>
                   <SelectTrigger
                     ref={field.ref}

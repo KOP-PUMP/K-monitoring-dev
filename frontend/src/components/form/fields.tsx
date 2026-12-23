@@ -166,8 +166,9 @@ function UnitSelect<T extends FieldValues>({
           value && !options.some((o) => o.value === value)
             ? [{ value, label: value }, ...options]
             : options;
+        // Ignore "" in onValueChange — Radix resets the value on load otherwise (see MeasurementField).
         return (
-          <Select value={value || undefined} onValueChange={field.onChange} disabled={disabled}>
+          <Select value={value || undefined} onValueChange={(v) => v && field.onChange(v)} disabled={disabled}>
             <SelectTrigger
               ref={field.ref}
               aria-label={`${label} unit`}
@@ -306,6 +307,7 @@ export function SelectField<T extends FieldValues>({
             <Select
               value={value || undefined}
               onValueChange={(v) => {
+                if (!v) return; // Radix load-time "" reset — see MeasurementField
                 field.onChange(v);
                 onPick?.(v);
               }}
