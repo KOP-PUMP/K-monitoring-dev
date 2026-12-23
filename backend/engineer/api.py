@@ -241,9 +241,29 @@ class ReportController:
         ):
             return JsonResponse({"error": "Report not found"}, status=404)
 
-        report_files = EngineerReport.objects.filter(report_check_id=report_check_instance).order_by('-created_at')
+        report_files = list(EngineerReport.objects.filter(report_check_id=report_check_instance).order_by('created_at'))
 
-        result = list(report_files.values())
+        # Newest first, with what the file list shows: the revision (same count
+        # create_report prints as ฉบับแก้ไข: files issued before this one), the
+        # file size, and when the check's data was last saved, so the list can
+        # tell that the latest file is out of date.
+        result = []
+        for rev, report in enumerate(report_files):
+            row = model_to_dict(report, exclude=["report_file"])
+            row.update({
+                "report_id": str(report.report_id),
+                "report_file": report.report_file.name if report.report_file else None,
+                "created_at": report.created_at,
+                "updated_at": report.updated_at,
+                "revision": rev,
+                "check_updated_at": report_check_instance.updated_at,
+            })
+            try:
+                row["file_size"] = report.report_file.size if report.report_file else None
+            except (OSError, ValueError):
+                row["file_size"] = None
+            result.append(row)
+        result.reverse()
         return JsonResponse(result, safe=False, status=200)
 
 

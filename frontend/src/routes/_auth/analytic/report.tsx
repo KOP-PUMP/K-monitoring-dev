@@ -14,8 +14,19 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuLabel,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import {
   Dialog,
   DialogDescription,
@@ -41,7 +52,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { PlusCircle, X } from "lucide-react";
+import { AlertCircle, Download, Eye, Loader2, Plus, PlusCircle, RefreshCw, Trash2, X } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
@@ -75,32 +86,63 @@ import { EngineerReportFileCreateSchema } from "@/validators/engineer";
 import { ExtendedColumnDef} from "@/types/table";
 import { useGetDashboardStats } from "@/hook/pump/pump";
 
+type ReportFileRow = {
+  report_id: string;
+  report_detail?: string | null;
+  remark?: string | null;
+  created_at?: string | null;
+  created_by?: string | null;
+  updated_at?: string | null;
+  updated_by?: string | null;
+  revision?: number;
+  file_size?: number | null;
+  check_updated_at?: string | null;
+};
+
+/** dd/mm/yyyy HH:mm (local time). */
+const fmtDateTime = (v?: string | null) => {
+  if (!v) return "-";
+  const d = new Date(v);
+  if (Number.isNaN(d.getTime())) return "-";
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${p(d.getDate())}/${p(d.getMonth() + 1)}/${d.getFullYear()} ${p(d.getHours())}:${p(d.getMinutes())}`;
+};
+const fmtSize = (b?: number | null) =>
+  b == null ? "-" : b >= 1024 * 1024 ? `${(b / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1024))} KB`;
+
 const ReportFileList = ({
   reports,
+  title,
   onClose,
+  onNewFile,
 }: {
-  reports: any;
+  reports: ReportFileRow[];
+  /** Which report check the files belong to, e.g. "Maintenance 1 · QT-001". */
+  title?: string;
   onClose: () => void;
+  onNewFile: () => void;
 }) => {
   const deleteFileMutation = useDeleteEngineerReportFile();
   const downloadFileMutation = useDownloadEngineerReportFile();
-  const pageSize = 5;
-  const [page, setPage] = useState(0);
-  const pageCount = Math.ceil(reports.length / pageSize);
-  const paginatedReports = reports.slice(
-    page * pageSize,
-    page * pageSize + pageSize,
-  );
-  // Holds the fetched, already-saved PDF as a blob: URL so it can be
-  // previewed inline before the browser download is actually triggered —
-  // same pattern as the freshly-generated report in ReportCreate.
-  const [preview, setPreview] = useState<{ url: string; filename: string } | null>(null);
-  // With many report file versions in the list, a user can click Download
-  // on one row, then another, before the first request resolves. Track the
-  // most recently requested id so a slower, older response can't clobber
-  // the preview of the row the user actually clicked last.
-  const [downloadingId, setDownloadingId] = useState<string | null>(null);
+  // Newest first. Older backends don't send `revision`: count from the oldest.
+  const files = reports.map((r, i) => ({ ...r, revision: r.revision ?? reports.length - 1 - i }));
+  const latest = files[0];
+  // The check is saved (Operating / Vibration / Visual / Result) after the
+  // newest file was made → that file no longer matches what's on screen.
+  // 5 s slack so the save that created the file itself never counts.
+  const outdated =
+    !!latest?.check_updated_at &&
+    !!latest.created_at &&
+    new Date(latest.check_updated_at).getTime() - new Date(latest.created_at).getTime() > 5000;
+  const nextRev = latest ? latest.revision + 1 : 0;
+
+  // The fetched, already-saved PDF as a blob: URL, shown inline (Preview).
+  const [preview, setPreview] = useState<{ url: string; filename: string; rev: number } | null>(null);
+  // Several rows can be clicked before the first request resolves: only the
+  // row clicked last may open its preview / download.
+  const [busy, setBusy] = useState<{ id: string; mode: "preview" | "download" } | null>(null);
   const latestRequestedId = useRef<string | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState<(ReportFileRow & { revision: number }) | null>(null);
 
   useEffect(() => {
     return () => {
@@ -108,32 +150,32 @@ const ReportFileList = ({
     };
   }, [preview]);
 
-  const handleDeleteReportFile = (id: string) => {
-    deleteFileMutation.mutate(id);
-  };
-
-  const handleDownloadReportFile = (id: string) => {
-    latestRequestedId.current = id;
-    setDownloadingId(id);
-    downloadFileMutation.mutate(id, {
-      onSuccess: ({ blob, filename }) => {
-        if (latestRequestedId.current !== id) return;
-        setPreview({ url: window.URL.createObjectURL(blob), filename });
-      },
-      onSettled: () => {
-        if (latestRequestedId.current === id) setDownloadingId(null);
-      },
-    });
-  };
-
-  const handleDownload = () => {
-    if (!preview) return;
+  const saveBlob = (url: string, filename: string) => {
     const link = document.createElement("a");
-    link.href = preview.url;
-    link.setAttribute("download", preview.filename);
+    link.href = url;
+    link.setAttribute("download", filename);
     document.body.appendChild(link);
     link.click();
     link.remove();
+  };
+
+  const openFile = (file: ReportFileRow & { revision: number }, mode: "preview" | "download") => {
+    latestRequestedId.current = file.report_id;
+    setBusy({ id: file.report_id, mode });
+    downloadFileMutation.mutate(file.report_id, {
+      onSuccess: ({ blob, filename }) => {
+        if (latestRequestedId.current !== file.report_id) return;
+        const url = window.URL.createObjectURL(blob);
+        if (mode === "preview") setPreview({ url, filename, rev: file.revision });
+        else {
+          saveBlob(url, filename);
+          setTimeout(() => window.URL.revokeObjectURL(url), 1000);
+        }
+      },
+      onSettled: () => {
+        if (latestRequestedId.current === file.report_id) setBusy(null);
+      },
+    });
   };
 
   const handleClosePreview = () => {
@@ -145,20 +187,14 @@ const ReportFileList = ({
     return (
       <div className="flex flex-col gap-2">
         <DialogHeader className="flex flex-row justify-between items-center">
-          <DialogTitle>Report Preview</DialogTitle>
-          <DialogClose
-            onClick={handleClosePreview}
-            className="hover:text-red-500"
-          >
-            Close
-          </DialogClose>
+          <DialogTitle>Rev. {preview.rev} · Preview</DialogTitle>
+          <Button variant="ghost" size="sm" onClick={handleClosePreview}>
+            Back to files
+          </Button>
         </DialogHeader>
-        <iframe
-          src={preview.url}
-          title="Report preview"
-          className="w-full h-[70vh] border rounded"
-        />
-        <Button onClick={handleDownload} className="w-full">
+        <iframe src={preview.url} title="Report preview" className="w-full h-[70vh] border rounded" />
+        <Button onClick={() => saveBlob(preview.url, preview.filename)} className="w-full gap-2">
+          <Download className="h-4 w-4" />
           Download
         </Button>
       </div>
@@ -167,98 +203,142 @@ const ReportFileList = ({
 
   return (
     <>
-      <DialogHeader className="flex flex-row justify-between ">
-        <div className="flex flex-col gap-2">
-          <DialogTitle>Report File Create</DialogTitle>
+      <DialogHeader className="flex flex-row items-start justify-between gap-4 space-y-0">
+        <div className="flex flex-col gap-1">
+          <DialogTitle>Report files</DialogTitle>
           <DialogDescription>
-            Create new report file for this report check or download existing
-            report file.
+            {[title, `${files.length} ${files.length === 1 ? "file" : "files"}`].filter(Boolean).join(" · ")}
           </DialogDescription>
         </div>
-        <DialogClose onClick={onClose} className="hover:text-red-500">
-          Close
+        <DialogClose onClick={onClose} className="rounded-sm p-1 opacity-70 hover:opacity-100" aria-label="Close">
+          <X className="h-5 w-5" />
         </DialogClose>
       </DialogHeader>
-      {reports.length > 0 ? (
-        <div className="flex flex-1 min-h-0 flex-col gap-2 overflow-hidden">
-          <div className="flex-1 min-h-0 overflow-y-auto">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead className="w-[100px]">Actions</TableHead>
-                  <TableHead className="w-[150px]">Detail</TableHead>
-                  <TableHead className="w-[150px]">Remark</TableHead>
-                  <TableHead className="w-[100px]">Updated At</TableHead>
-                  <TableHead className="w-[100px]">Updated By</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {paginatedReports.map((report: any) => (
-                  <TableRow key={report.id}>
-                    <TableCell className="font-medium flex flex-col justify-center align-middle gap-1 pt-2">
-                      <Button
-                        onClick={() =>
-                          handleDownloadReportFile(report.report_id)
-                        }
-                        disabled={downloadingId === report.report_id}
-                      >
-                        {downloadingId === report.report_id
-                          ? "Loading..."
-                          : "Download"}
-                      </Button>
-                      <Button
-                        onClick={() =>
-                          handleDeleteReportFile(report.report_id)
-                        }
-                        variant="destructive"
-                      >
-                        Delete
-                      </Button>
+
+      {outdated && latest && (
+        <div className="flex flex-wrap items-center gap-3 rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-3 text-amber-900 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-200">
+          <AlertCircle className="h-5 w-5 flex-none" />
+          <div className="min-w-0 flex-1">
+            <div className="text-sm font-semibold">Report data edited after Rev. {latest.revision}</div>
+            <div className="text-[13px]">
+              Saved {fmtDateTime(latest.check_updated_at)} · the latest file doesn’t include it yet
+            </div>
+          </div>
+          <Button size="sm" className="gap-2" onClick={onNewFile}>
+            <RefreshCw className="h-4 w-4" />
+            Generate Rev. {nextRev}
+          </Button>
+        </div>
+      )}
+
+      {files.length > 0 ? (
+        <div className="min-h-0 flex-1 overflow-y-auto rounded-lg border">
+          <Table>
+            <TableHeader className="bg-muted/40">
+              <TableRow>
+                <TableHead className="w-[110px]">Rev.</TableHead>
+                <TableHead>Detail</TableHead>
+                <TableHead className="w-[190px]">Created</TableHead>
+                <TableHead className="w-[80px]">Size</TableHead>
+                <TableHead className="w-[132px]"><span className="sr-only">Actions</span></TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {files.map((file, i) => {
+                const isLatest = i === 0;
+                const loading = busy?.id === file.report_id;
+                return (
+                  <TableRow key={file.report_id} className={isLatest ? "" : "text-muted-foreground"}>
+                    <TableCell className="whitespace-nowrap font-bold">
+                      Rev. {file.revision}
+                      {isLatest && (
+                        <span className="ml-1.5 inline-flex h-5 items-center rounded-full bg-green-100 px-2 text-[11px] font-bold text-green-800 dark:bg-green-950 dark:text-green-300">
+                          Latest
+                        </span>
+                      )}
                     </TableCell>
-                    <TableCell className="font-medium overflow-x-auto max-w-[50px]">
-                      {report.report_detail || "-"}
+                    <TableCell>
+                      <div className={isLatest ? "text-foreground" : ""}>{file.report_detail || "-"}</div>
+                      {file.remark && <div className="text-xs text-muted-foreground">{file.remark}</div>}
                     </TableCell>
-                    <TableCell className="font-medium overflow-x-auto max-w-[50px]">
-                      {report.remark || "-"}
+                    <TableCell className="whitespace-nowrap">
+                      <div className="text-[13px]">{fmtDateTime(file.created_at || file.updated_at)}</div>
+                      <div className="text-xs text-muted-foreground">{file.created_by || file.updated_by || "-"}</div>
                     </TableCell>
-                    <TableCell className="font-medium">
-                      {new Date(report.updated_at).toLocaleString()}
-                    </TableCell>
-                    <TableCell className="font-medium">
-                      {report.updated_by}
+                    <TableCell className="whitespace-nowrap text-[13px] text-muted-foreground">{fmtSize(file.file_size)}</TableCell>
+                    <TableCell>
+                      <div className="flex justify-end gap-1.5">
+                        <Button variant="outline" size="icon" className="h-8 w-8" title="Preview" aria-label={`Preview Rev. ${file.revision}`}
+                          disabled={loading} onClick={() => openFile(file, "preview")}>
+                          {loading && busy?.mode === "preview" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Eye className="h-4 w-4" />}
+                        </Button>
+                        <Button variant="outline" size="icon" className="h-8 w-8" title="Download" aria-label={`Download Rev. ${file.revision}`}
+                          disabled={loading} onClick={() => openFile(file, "download")}>
+                          {loading && busy?.mode === "download" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
+                        </Button>
+                        <DropdownMenu>
+                          <DropdownMenuTrigger asChild>
+                            <Button variant="outline" size="icon" className="h-8 w-8" aria-label={`More actions for Rev. ${file.revision}`}>
+                              <MoreHorizontal className="h-4 w-4" />
+                            </Button>
+                          </DropdownMenuTrigger>
+                          <DropdownMenuContent align="end">
+                            <DropdownMenuItem onClick={() => openFile(file, "download")}>
+                              <Download className="mr-2 h-4 w-4" />
+                              Download
+                            </DropdownMenuItem>
+                            <DropdownMenuSeparator />
+                            <DropdownMenuItem className="text-red-600 focus:text-red-600" onClick={() => setConfirmDelete(file)}>
+                              <Trash2 className="mr-2 h-4 w-4" />
+                              Delete file…
+                            </DropdownMenuItem>
+                          </DropdownMenuContent>
+                        </DropdownMenu>
+                      </div>
                     </TableCell>
                   </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </div>
-          {pageCount > 1 && (
-            <div className="flex items-center justify-end space-x-2 pt-2">
-              <div className="flex-1 text-sm text-muted-foreground">
-                Page {page + 1} of {pageCount}
-              </div>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => setPage((p) => Math.max(p - 1, 0))}
-                disabled={page === 0}
-              >
-                Previous
-              </Button>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => setPage((p) => Math.min(p + 1, pageCount - 1))}
-                disabled={page >= pageCount - 1}
-              >
-                Next
-              </Button>
-            </div>
-          )}
+                );
+              })}
+            </TableBody>
+          </Table>
         </div>
       ) : (
-        <div className="text-center py-10">No Report Found</div>
+        <div className="rounded-lg border border-dashed py-10 text-center text-sm text-muted-foreground">
+          No files yet for this report.
+        </div>
       )}
+
+      <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-muted-foreground">
+        <span>Files can’t be edited after they’re made · Rev. matches “ฉบับแก้ไข” on the PDF</span>
+        <Button variant="outline" size="sm" className="gap-1.5" onClick={onNewFile}>
+          <Plus className="h-4 w-4" />
+          {files.length ? "New file" : `Generate Rev. 0`}
+        </Button>
+      </div>
+
+      <AlertDialog open={confirmDelete !== null} onOpenChange={(open) => !open && setConfirmDelete(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete Rev. {confirmDelete?.revision}?</AlertDialogTitle>
+            <AlertDialogDescription>
+              The PDF file “{confirmDelete?.report_detail || "-"}” from {fmtDateTime(confirmDelete?.created_at)} will be
+              removed. The report data and the other files stay. This can’t be undone.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              className="bg-red-600 text-white hover:bg-red-700"
+              onClick={() => {
+                if (confirmDelete) deleteFileMutation.mutate(confirmDelete.report_id);
+                setConfirmDelete(null);
+              }}
+            >
+              Delete file
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </>
   );
 };
@@ -411,6 +491,8 @@ function TotalReport() {
   const { data: dashboardStats } = useGetDashboardStats();
   const [openFileAction, setOpenFileAction] = useState(false);
   const [reportFileID, setReportFileID] = useState<string | null>(null);
+  // Shown in the Report files title: which check the files belong to.
+  const [reportFileTitle, setReportFileTitle] = useState("");
   const [deleteCheckId, setDeleteCheckId] = useState<string | null>(null);
   const [isCreateReportFile, setIsCreateReportFile] = useState(false);
   const { data: reportFileData } = useGetEngineerReportFile(reportFileID);
@@ -507,11 +589,12 @@ function TotalReport() {
                   <DropdownMenuItem
                     onClick={() => {
                       setReportFileID(company.check_id);
+                      setReportFileTitle([company.doc_customer, company.doc_no].filter(Boolean).join(" · "));
                       setIsCreateReportFile(false);
                       setOpenFileAction(true);
                     }}
                   >
-                    All Report
+                    Report files
                   </DropdownMenuItem>
                 </>
               )}
@@ -858,7 +941,12 @@ function TotalReport() {
           >
             {/* Your report list or logic goes here */}
             {isCreateReportFile === false && reportFileData ? (
-              <ReportFileList reports={reportFileData} onClose={handleClose} />
+              <ReportFileList
+                reports={reportFileData}
+                title={reportFileTitle}
+                onClose={handleClose}
+                onNewFile={() => setIsCreateReportFile(true)}
+              />
             ) : (
               <ReportCreate
                 form={reportFileCreateForm}
