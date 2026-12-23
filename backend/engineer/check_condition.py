@@ -108,6 +108,22 @@ class FitResult:
         }
 
 
+# Unit of every auto-calculated report value (report_check_cal's calc_*).
+# These are fixed by the formulas: flow in m3/h, head / NPSHa in m, power in
+# kW, velocity in m/s. Head max / shut-off are read off the pump curve (m).
+CALC_UNITS = {
+    "calc_head_ope": "m",
+    "calc_flow_ope": "m3/h",
+    "calc_shaft_power": "kW",
+    "calc_hyd_power": "kW",
+    "calc_npsha": "m",
+    "calc_suction_velo": "m/s",
+    "calc_discharge_velo": "m/s",
+    "calc_head_max": "m",
+    "calc_head_shut": "m",
+}
+
+
 class ReportCheckResult:
     # Initialize
     def __init__(self, pump_data : CalPumpPayload_schema, check_result=None):
@@ -1410,6 +1426,8 @@ class ReportCheckResult:
             "calc_head_ope": "", "calc_flow_ope": "", "calc_shaft_power": "", "calc_hyd_power": "",
             "calc_npsha": "", "calc_suction_velo": "", "calc_discharge_velo": "",
         }
+        # Each calc_* value is computed in one fixed unit — returned beside it
+        # as calc_*_unit (only when the value exists) so callers save both.
 
         flow = None
         head = None
@@ -1430,6 +1448,7 @@ class ReportCheckResult:
             rho_kg_m3 = media_density_sg * 1000.0
             head = (diff_pres_ope_bar * 1e5) / (rho_kg_m3 * G)
             result["calc_head_ope"] = round(head, 4)
+            result["calc_head_ope_unit"] = CALC_UNITS["calc_head_ope"]
         except Exception:
             head = None
 
@@ -1446,6 +1465,7 @@ class ReportCheckResult:
                 flow = self.interpolate_from_curve(curve_data, head, "head")
             if flow is not None:
                 result["calc_flow_ope"] = round(flow, 4)
+                result["calc_flow_ope_unit"] = CALC_UNITS["calc_flow_ope"]
         except Exception:
             flow = None
 
@@ -1461,6 +1481,7 @@ class ReportCheckResult:
             motor_efficiency = float(opeData.get("motor_efficiency"))
             shaft_power = motor_power * (motor_efficiency / 100.0)
             result["calc_shaft_power"] = round(shaft_power, 4)
+            result["calc_shaft_power_unit"] = CALC_UNITS["calc_shaft_power"]
         except Exception:
             shaft_power = None
 
@@ -1470,6 +1491,7 @@ class ReportCheckResult:
         if flow is not None and head is not None and rho_kg_m3 is not None:
             try:
                 result["calc_hyd_power"] = round(rho_kg_m3 * G * (flow / 3600.0) * head / 1000.0, 4)
+                result["calc_hyd_power_unit"] = CALC_UNITS["calc_hyd_power"]
             except Exception:
                 pass
 
@@ -1482,6 +1504,7 @@ class ReportCheckResult:
                     pipe_id_m = float(opeData.get(pipe_id_key)) / 1000.0
                     area_m2 = (np.pi / 4.0) * (pipe_id_m ** 2)
                     result[calc_key] = round((flow / 3600.0) / area_m2, 4)
+                    result[calc_key + "_unit"] = CALC_UNITS[calc_key]
                 except Exception:
                     pass
 
@@ -1514,6 +1537,7 @@ class ReportCheckResult:
                 result["npshr_npsha_suggest"] = check["suggest"]
                 if check.get("npsha") is not None:
                     result["calc_npsha"] = check["npsha"]
+                    result["calc_npsha_unit"] = CALC_UNITS["calc_npsha"]
             except Exception:
                 pass
 

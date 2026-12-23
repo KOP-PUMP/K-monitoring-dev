@@ -227,7 +227,9 @@ export const getAllMeasureDataFromMars = async (data: any) => {
 }; */
 
 export const getAnalysisData = async (data: AnalysisDataOut[]) => {
-  const response = await axiosInstance.post("/mars/analysis-data", data);
+  // MARS waveforms (3 axes) + FFT take several seconds, more when MARS is
+  // busy — the default 10 s timeout cut points off while they were loading.
+  const response = await axiosInstance.post("/mars/analysis-data", data, { timeout: 45000 });
   return response.data;
 };
 

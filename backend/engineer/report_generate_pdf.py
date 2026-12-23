@@ -3,9 +3,9 @@ import re
 from collections import defaultdict
 from io import BytesIO
 
-import matplotlib
-matplotlib.use("Agg")  # headless — no display server available on the server
-import matplotlib.pyplot as plt
+# Figure() directly, not pyplot: pyplot keeps global state, which two PDFs
+# rendered at the same time (gunicorn threads) would share.
+from matplotlib.figure import Figure
 import numpy as np
 
 from engineer.report_pdf_v2 import render_report_pdf
@@ -34,7 +34,8 @@ def render_curve_chart(curve_result):
     if not curve_points:
         return None
 
-    fig, ax = plt.subplots(figsize=(7.2, 3.6), dpi=150)
+    fig = Figure(figsize=(7.2, 3.6), dpi=150)
+    ax = fig.subplots()
 
     curve_points = sorted(curve_points, key=lambda p: p["flow"])
     design_dia = curve_points[0].get("imp_dia")
@@ -135,7 +136,6 @@ def render_curve_chart(curve_result):
 
     buffer = BytesIO()
     fig.savefig(buffer, format="png")
-    plt.close(fig)
     buffer.seek(0)
     encoded = base64.b64encode(buffer.read()).decode("ascii")
     return f"data:image/png;base64,{encoded}"

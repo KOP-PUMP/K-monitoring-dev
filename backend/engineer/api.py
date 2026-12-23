@@ -7,7 +7,7 @@ from engineer.models import EngineerReport, EngineerReportCheck, EngineerReportC
 from users.models import UserProfile, CustomUser
 from engineer.schema.engineer import EngineerReportPayLoad_schema, EngineerReport_schema, EngineerReportCheck_schema, EngineerReportCheckCal_schema, EngineerReportCheckVibe_schema, EngineerReportCheckVisual_schema, EngineerReportCheckResult_schema, EngineerReportCheckResultSubmit_schema, ReportCheckCalPayload_schema, EngineerReportData_schema
 from pump_data.schema.pump_lov import KMonitoringLOV_schema, PumpDetailLOV_schema, PumpDetail_schema, MotorDetailLOV_schema, ShaftSealLOV_schema, PumpMaterialLOV_schema, MediaLOV_schema
-from engineer.check_condition import ReportCheckResult
+from engineer.check_condition import ReportCheckResult, CALC_UNITS
 from django.shortcuts import get_object_or_404
 from django.forms.models import model_to_dict
 from uuid import UUID
@@ -19,6 +19,9 @@ from django.core import serializers
 from io import BytesIO
 from django.core.files.base import ContentFile
 import json
+import hashlib
+from concurrent.futures import ThreadPoolExecutor
+from django.core.cache import cache
 import uuid
 import os
 from factory_curve.schema.factory_curve import CalPumpPayload_schema
@@ -60,6 +63,48 @@ def _measured_head_m(data_cal_dict):
         return float(head_raw)
     except (TypeError, ValueError):
         return None
+
+# Auto-calculated Cal fields: report field -> calc_* key in report_check_cal().
+_CALC_FIELDS = {
+    "head_ope": "calc_head_ope",
+    "shaft_ope": "calc_shaft_power",
+    "hyd_power_measure": "calc_hyd_power",
+    "npsha": "calc_npsha",
+    "suction_fluid_velo": "calc_suction_velo",
+    "discharge_fluid_velo": "calc_discharge_velo",
+}
+
+
+def _apply_calc_values(fields, check_result, pump):
+    """Write every auto-calculated Cal value into `fields` (report field ->
+    value) together with its unit, so value and unit are always saved as a
+    pair. A value that can't be calculated is cleared, not left stale.
+    Head max / shut-off are the pump curve's own values (in m), copied through
+    from the pump record; they are also returned (calc_head_max / calc_head_shut + units) for the screen."""
+    extra = {}
+    for field, key in _CALC_FIELDS.items():
+        if check_result is None:
+            break  # nothing was recalculated — keep the saved values
+        value = check_result.get(key)
+        if value in (None, ''):
+            fields[field] = None
+            fields[field + "_unit"] = None
+        else:
+            fields[field] = str(value)
+            fields[field + "_unit"] = check_result.get(key + "_unit") or CALC_UNITS[key]
+    for field, pump_key, key in (("head_shut", "shut_off_head", "calc_head_shut"), ("head_max", "max_head", "calc_head_max")):
+        value = pump.get(pump_key)
+        if value in (None, ''):
+            continue
+        unit = pump.get(pump_key + "_unit") or CALC_UNITS[key]
+        fields[field] = value
+        fields[field + "_unit"] = unit
+        extra[key] = value
+        extra[key + "_unit"] = unit
+    if check_result is not None:
+        check_result.update(extra)
+    return extra
+
 
 @api_controller('/engineer', tags=['Report'])
 class ReportController:
@@ -398,33 +443,7 @@ class ReportController:
             # calc succeeded. Operation Shut Off Head is a fixed pump/curve
             # characteristic, not derived from this test — just read through
             # from the pump's own registered record.
-            if pump_detail.get('shut_off_head') not in (None, ''):
-                report_data['head_shut'] = pump_detail.get('shut_off_head')
-                report_data['head_shut_unit'] = pump_detail.get('shut_off_head_unit')
-                check_result['calc_head_shut'] = pump_detail.get('shut_off_head')
-                check_result['calc_head_shut_unit'] = pump_detail.get('shut_off_head_unit')
-            if pump_detail.get('max_head') not in (None, ''):
-                report_data['head_max'] = pump_detail.get('max_head')
-                report_data['head_max_unit'] = pump_detail.get('max_head_unit')
-                check_result['calc_head_max'] = pump_detail.get('max_head')
-                check_result['calc_head_max_unit'] = pump_detail.get('max_head_unit')
-            if check_result.get('calc_head_ope') not in (None, ''):
-                report_data['head_ope'] = str(check_result['calc_head_ope'])
-                report_data['head_ope_unit'] = 'm'
-            if check_result.get('calc_shaft_power') not in (None, ''):
-                report_data['shaft_ope'] = str(check_result['calc_shaft_power'])
-                report_data['shaft_ope_unit'] = 'kW'
-            if check_result.get('calc_npsha') not in (None, ''):
-                report_data['npsha'] = str(check_result['calc_npsha'])
-            if check_result.get('calc_suction_velo') not in (None, ''):
-                report_data['suction_fluid_velo'] = str(check_result['calc_suction_velo'])
-                report_data['suction_fluid_velo_unit'] = 'm/s'
-            if check_result.get('calc_discharge_velo') not in (None, ''):
-                report_data['discharge_fluid_velo'] = str(check_result['calc_discharge_velo'])
-                report_data['discharge_fluid_velo_unit'] = 'm/s'
-            if check_result.get('calc_hyd_power') not in (None, ''):
-                report_data['hyd_power_measure'] = str(check_result['calc_hyd_power'])
-                report_data['hyd_power_measure_unit'] = 'kW'
+            _apply_calc_values(report_data, check_result, pump_detail)
 
             print("report_id", payload_dict.get('check_id'))
             # Update the existing Result row's auto-computed fields if one already
@@ -521,35 +540,10 @@ class ReportController:
             # submitted for them whenever the calc succeeded. Operation Shut Off
             # Head is a fixed pump/curve characteristic, not derived from this
             # test — just read through from the pump's own registered record.
-            calc_head_ope = (check_result or {}).get('calc_head_ope')
-            calc_shaft_power = (check_result or {}).get('calc_shaft_power')
-            calc_hyd_power = (check_result or {}).get('calc_hyd_power')
-            calc_npsha = (check_result or {}).get('calc_npsha')
-            calc_suction_velo = (check_result or {}).get('calc_suction_velo')
-            calc_discharge_velo = (check_result or {}).get('calc_discharge_velo')
-            if pump_data.get('shut_off_head') not in (None, ''):
-                report_cal_instance.head_shut = pump_data.get('shut_off_head')
-                report_cal_instance.head_shut_unit = pump_data.get('shut_off_head_unit')
-            if pump_data.get('max_head') not in (None, ''):
-                report_cal_instance.head_max = pump_data.get('max_head')
-                report_cal_instance.head_max_unit = pump_data.get('max_head_unit')
-            if calc_head_ope not in (None, ''):
-                report_cal_instance.head_ope = str(calc_head_ope)
-                report_cal_instance.head_ope_unit = 'm'
-            if calc_shaft_power not in (None, ''):
-                report_cal_instance.shaft_ope = str(calc_shaft_power)
-                report_cal_instance.shaft_ope_unit = 'kW'
-            if calc_npsha not in (None, ''):
-                report_cal_instance.npsha = str(calc_npsha)
-            if calc_suction_velo not in (None, ''):
-                report_cal_instance.suction_fluid_velo = str(calc_suction_velo)
-                report_cal_instance.suction_fluid_velo_unit = 'm/s'
-            if calc_discharge_velo not in (None, ''):
-                report_cal_instance.discharge_fluid_velo = str(calc_discharge_velo)
-                report_cal_instance.discharge_fluid_velo_unit = 'm/s'
-            if calc_hyd_power not in (None, ''):
-                report_cal_instance.hyd_power_measure = str(calc_hyd_power)
-                report_cal_instance.hyd_power_measure_unit = 'kW'
+            calc_fields = {}
+            head_values = _apply_calc_values(calc_fields, check_result, pump_data)
+            for field, value in calc_fields.items():
+                setattr(report_cal_instance, field, value)
             report_cal_instance.save()
 
             if check_result is not None:
@@ -575,12 +569,7 @@ class ReportController:
                     )
                 }
 
-            if pump_data.get('shut_off_head') not in (None, ''):
-                check_result['calc_head_shut'] = pump_data.get('shut_off_head')
-                check_result['calc_head_shut_unit'] = pump_data.get('shut_off_head_unit')
-            if pump_data.get('max_head') not in (None, ''):
-                check_result['calc_head_max'] = pump_data.get('max_head')
-                check_result['calc_head_max_unit'] = pump_data.get('max_head_unit')
+            check_result.update(head_values)
 
             return check_result
             #return JsonResponse({"success": True, "message": "Report Cal. updated successfully"}, status=200)
@@ -816,87 +805,45 @@ class MarsController:
             return JsonResponse({"error": str(e)}, status=500)
         
     @http_post('/analysis-data')
-    def get_analysis_data(self,payload: List[EngineerVibrationAnalysisPayload_schema]):
+    def get_analysis_data(self, payload: List[EngineerVibrationAnalysisPayload_schema]):
+        """Waveforms of the 3 sensor axes from MARS -> FFT analysis, for one
+        measuring point. The three MARS calls run at the same time (they used
+        to run one after another), and the result is cached: a saved point's
+        timestamps never change, so reopening a report doesn't hit MARS again."""
         payload_dicts = [item.dict() for item in payload]
+        cache_key = "mars-analysis:" + hashlib.sha256(
+            json.dumps(payload_dicts, sort_keys=True, default=str).encode()).hexdigest()
+        cached = cache.get(cache_key)
+        if cached is not None:
+            return JsonResponse(cached, safe=False)
 
-        # --- TEMP TEST LOGGING: dumps payload (sent) and result (received) to Desktop/Vibration Test ---
-        # TODO: remove this block once testing is done
-        test_dir = os.path.join(os.path.expanduser("~"), "Desktop", "Vibration Test")
-        os.makedirs(test_dir, exist_ok=True)
-        test_dump = {"request_payload": payload_dicts}
-
-        def _save_sent(extra=None):
-            if extra:
-                test_dump.update(extra)
-            with open(os.path.join(test_dir, "Vibration.json"), "w") as f:
-                json.dump(test_dump, f, indent=2, default=str)
-
-        def _save_result(result):
-            with open(os.path.join(test_dir, "Result.json"), "w") as f:
-                json.dump(result, f, indent=2, default=str)
-
-        _save_sent()  # always write the request file first, even if MARS/Analysis later throws
-        # --- END TEMP TEST LOGGING SETUP ---
+        def fetch_wave(axis_payload):
+            return requests.post(f"{os.getenv('URL_MARS')}/wave", json=axis_payload, timeout=15)
 
         try:
-            response_x = requests.post(
-                f"{os.getenv('URL_MARS')}/wave",
-                json=payload_dicts[0],
-                timeout=10
-            )
-            print(f"X response status: {response_x.status_code}")
+            with ThreadPoolExecutor(max_workers=3) as pool:
+                responses = list(pool.map(fetch_wave, payload_dicts[:3]))
+            if any(r.status_code != 200 for r in responses):
+                print("MARS wave status:", [r.status_code for r in responses])
+                return JsonResponse({"error": "No data received from MARS"}, status=502)
 
-            response_y = requests.post(
-                f"{os.getenv('URL_MARS')}/wave",
-                json=payload_dicts[1],
-                timeout=10
-            )
-
-            print(f"Y response status: {response_y.status_code}")
-            response_z = requests.post(
-                f"{os.getenv('URL_MARS')}/wave",
-                json=payload_dicts[2],
-                timeout=10
-            )
-            print(f"Z response status: {response_z.status_code}")
-
-
-            if response_x.status_code == 200 and response_y.status_code == 200 and response_z.status_code == 200:
-                data = [response_x.json(), response_y.json(), response_z.json()]
-
-                # TEMP TEST LOGGING: raw waveform received from MARS (input to the analysis calc)
-                _save_sent({"mars_raw_wave_response": data})
-
-                response = requests.post(
+            response = requests.post(
                 f"{os.getenv('URL_ANALYSIS')}/fft_3axis_full",
-                json=data,
-                timeout=10
-                )
+                json=[r.json() for r in responses],
+                timeout=20,
+            )
+            if response.status_code != 200:
+                print("Analysis status:", response.status_code)
+                return JsonResponse({"error": "No data received from Analysis API"}, status=502)
 
-                print(f"Analysis response status: {response.status_code}")
-
-                if response.status_code == 200:
-                    analysis_data = response.json()
-
-                    # TEMP TEST LOGGING: final result after calculation (= what becomes vibrationAnalysisData[position])
-                    _save_result(analysis_data)
-
-                    return JsonResponse(analysis_data, safe=False)
-                else:
-                    _save_result({"error": "No data received from Analysis API"})
-                    return JsonResponse({"error": "No data received from Analysis API"}, status=500)
-
-            else:
-                _save_sent({"error": "No data received from MARS"})
-                return JsonResponse({"error": "No data received from MARS"}, status=500)
-
+            analysis_data = response.json()
+            cache.set(cache_key, analysis_data, 60 * 60 * 24)
+            return JsonResponse(analysis_data, safe=False)
+        except requests.Timeout:
+            return JsonResponse({"error": "MARS / Analysis API did not answer in time"}, status=504)
         except Exception as e:
-            # TEMP TEST LOGGING: make sure an exception still leaves a trace of what went wrong
-            _save_sent({"exception": str(e)})
             return JsonResponse({"error": str(e)}, status=500)
 
-            
-        
     #@http_post('/wave')
     #def get_wave_data_from_mars(self, payload: List[MARSWaveSpectrumDataOut_schema]):
     #    payload_dicts = [item.dict() for item in payload]

@@ -68,6 +68,40 @@ import {
 } from "@/components/ui/table";
 
 
+/** Auto-calculated Cal fields → their calc_* key in the Save response. */
+const CALC_FIELDS = [
+  ["head_ope", "calc_head_ope"],
+  ["shaft_ope", "calc_shaft_power"],
+  ["hyd_power_measure", "calc_hyd_power"],
+  ["npsha", "calc_npsha"],
+  ["suction_fluid_velo", "calc_suction_velo"],
+  ["discharge_fluid_velo", "calc_discharge_velo"],
+] as const;
+
+/**
+ * Values + units of the auto-calculated fields from a Save response. Each
+ * value comes with its unit (calc_*_unit), so they are always set as a pair;
+ * a value that couldn't be calculated is cleared, not left stale. Head max /
+ * shut-off are only sent when the pump has them. Keys missing from the
+ * response (nothing recalculated) leave the field as it is.
+ */
+function calcFieldsFrom(r: Record<string, unknown>) {
+  const out: Record<string, unknown> = {};
+  const has = (v: unknown) => v != null && v !== "";
+  for (const [field, key] of CALC_FIELDS) {
+    if (!(key in r)) continue; // not recalculated this time — keep what's shown
+    out[field] = has(r[key]) ? Number(r[key]) : null;
+    out[`${field}_unit`] = has(r[key]) ? String(r[`${key}_unit`] ?? "") : "";
+  }
+  for (const [field, key] of [["head_shut", "calc_head_shut"], ["head_max", "calc_head_max"]] as const) {
+    if (has(r[key])) {
+      out[field] = Number(r[key]);
+      out[`${field}_unit`] = String(r[`${key}_unit`] ?? "");
+    }
+  }
+  return out;
+}
+
 function ReportEdit() {
   /* const { data: pumpDetail } = useGetPumpDetail(null); */
   /* const localstorage = window.localStorage.getItem("user"); */
@@ -311,48 +345,7 @@ function ReportEdit() {
         // computed and saved instead of leaving the stale/empty values on screen.
         engineerReportCheckCalForm.reset({
           ...engineerReportCheckCalForm.getValues(),
-          ...(response.calc_head_ope != null
-            ? { head_ope: Number(response.calc_head_ope), head_ope_unit: "m" }
-            : {}),
-          ...(response.calc_shaft_power != null
-            ? {
-                shaft_ope: Number(response.calc_shaft_power),
-                shaft_ope_unit: "kW",
-              }
-            : {}),
-          ...(response.calc_hyd_power != null
-            ? {
-                hyd_power_measure: Number(response.calc_hyd_power),
-                hyd_power_measure_unit: "kW",
-              }
-            : {}),
-          ...(response.calc_head_shut != null
-            ? {
-                head_shut: Number(response.calc_head_shut),
-                head_shut_unit: response.calc_head_shut_unit,
-              }
-            : {}),
-          ...(response.calc_head_max != null
-            ? {
-                head_max: Number(response.calc_head_max),
-                head_max_unit: response.calc_head_max_unit,
-              }
-            : {}),
-          ...(response.calc_npsha != null
-            ? { npsha: Number(response.calc_npsha) }
-            : {}),
-          ...(response.calc_suction_velo != null
-            ? {
-                suction_fluid_velo: Number(response.calc_suction_velo),
-                suction_fluid_velo_unit: "m/s",
-              }
-            : {}),
-          ...(response.calc_discharge_velo != null
-            ? {
-                discharge_fluid_velo: Number(response.calc_discharge_velo),
-                discharge_fluid_velo_unit: "m/s",
-              }
-            : {}),
+          ...calcFieldsFrom(response as unknown as Record<string, unknown>),
         });
       }
     } else {
@@ -371,51 +364,7 @@ function ReportEdit() {
         }
         engineerReportCheckCalForm.reset({
           ...engineerReportCheckCalForm.getValues(),
-          ...(checkResult.calc_head_ope != null
-            ? {
-                head_ope: Number(checkResult.calc_head_ope),
-                head_ope_unit: "m",
-              }
-            : {}),
-          ...(checkResult.calc_shaft_power != null
-            ? {
-                shaft_ope: Number(checkResult.calc_shaft_power),
-                shaft_ope_unit: "kW",
-              }
-            : {}),
-          ...(checkResult.calc_hyd_power != null
-            ? {
-                hyd_power_measure: Number(checkResult.calc_hyd_power),
-                hyd_power_measure_unit: "kW",
-              }
-            : {}),
-          ...(checkResult.calc_head_shut != null
-            ? {
-                head_shut: Number(checkResult.calc_head_shut),
-                head_shut_unit: checkResult.calc_head_shut_unit,
-              }
-            : {}),
-          ...(checkResult.calc_head_max != null
-            ? {
-                head_max: Number(checkResult.calc_head_max),
-                head_max_unit: checkResult.calc_head_max_unit,
-              }
-            : {}),
-          ...(checkResult.calc_npsha != null
-            ? { npsha: Number(checkResult.calc_npsha) }
-            : {}),
-          ...(checkResult.calc_suction_velo != null
-            ? {
-                suction_fluid_velo: Number(checkResult.calc_suction_velo),
-                suction_fluid_velo_unit: "m/s",
-              }
-            : {}),
-          ...(checkResult.calc_discharge_velo != null
-            ? {
-                discharge_fluid_velo: Number(checkResult.calc_discharge_velo),
-                discharge_fluid_velo_unit: "m/s",
-              }
-            : {}),
+          ...calcFieldsFrom(checkResult as Record<string, unknown>),
         });
       } else {
         console.log("No response data");

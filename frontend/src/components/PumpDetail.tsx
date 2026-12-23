@@ -317,14 +317,16 @@ export default function PumpList({ editId }: { editId?: string } = {}) {
     set("power_required_cal", fixed(d.power_required_cal_kW));
     set("power_bep_flow", fixed(d.power_bep_kW));
     const u = d.units ?? {};
-    const flowU = u.unit_flow ?? form.getValues("design_flow_unit") ?? "";
-    const headU = u.unit_head ?? form.getValues("design_head_unit") ?? "";
+    // `||`, not `??`: the calc can return an empty unit string, which `??`
+    // kept — the auto fields then saved without a unit (e.g. Max head).
+    const flowU = u.unit_flow || form.getValues("design_flow_unit") || "m3/h";
+    const headU = u.unit_head || form.getValues("design_head_unit") || "m";
     for (const k of ["min_flow_unit", "max_flow_unit", "bep_flow_unit"] as Key[]) set(k, String(flowU));
     for (const k of ["min_head_unit", "max_head_unit", "bep_head_unit", "shut_off_head_unit", "npshr_unit"] as Key[])
       set(k, String(headU));
     for (const k of ["hyd_power_unit", "power_min_flow_unit", "power_max_flow_unit", "power_required_cal_unit", "power_bep_flow_unit"] as Key[])
       set(k, "kW");
-    set("pump_efficiency_unit", String(u.unit_eff ?? "%"));
+    set("pump_efficiency_unit", String(u.unit_eff || "%"));
     if (d.suction_velo_m_s != null) {
       set("suction_velo", fixed(d.suction_velo_m_s));
       set("suction_velo_unit", "m/s");

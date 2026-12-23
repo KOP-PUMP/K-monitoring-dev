@@ -28,4 +28,6 @@ RUN pip install --no-cache-dir -r requirements.txt gunicorn
 
 COPY . .
 
-CMD ["gunicorn", "core.wsgi:application", "--workers", "1", "--timeout", "120", "--bind", "127.0.0.1:8000"]
+# 1 process, 4 threads: requests that wait on MARS / PEC (network) no longer
+# queue behind each other; one process keeps the in-memory cache shared.
+CMD ["gunicorn", "core.wsgi:application", "--workers", "1", "--threads", "4", "--timeout", "120", "--bind", "127.0.0.1:8000"]

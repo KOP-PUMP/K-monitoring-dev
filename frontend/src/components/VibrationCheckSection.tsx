@@ -59,6 +59,15 @@ export {
   type VibrationSensorConfig,
 };
 
+/** A saved measuring point: its position and the saved time of each plane. */
+type VibePoint = { position: string; x?: string; y?: string; z?: string };
+const VIBE_POINT_NAMES: Record<string, string> = {
+  motor_nde: "A · Motor NDE",
+  motor_de: "B · Motor DE",
+  pump_de: "C · Pump DE",
+  pump_nde: "D · Pump NDE",
+};
+
 type MeasureType = "acceleration" | "velocity" | "displacement";
 
 const AXIS_COLORS = { x: "#2563eb", y: "#15803d", z: "#c2410c" };
@@ -496,6 +505,41 @@ export function VibrationCheckSection({
   }, []);
 
   // Auto-load graphs on mount when a saved check (an existing report) + equipment IDs are both ready
+  // Graphs of the saved points. Each point loads on its own: its graph shows
+  // as soon as it arrives, a slow MARS answer is retried once, and points that
+  // still fail are listed with a Retry button (one slow point no longer drops
+  // all four, as Promise.all did).
+  const [failedVibe, setFailedVibe] = useState<VibePoint[]>([]);
+  const loadVibePositions = (list: VibePoint[]) => {
+    if (list.length === 0) return;
+    setIsAutoLoadingVibe(true);
+    setFailedVibe([]);
+    const loadOne = ({ position, x, y, z }: VibePoint) => {
+      // Saved times are per plane (already swapped); MARS needs them per raw sensor node.
+      const config = readSavedSensorConfig(savedVibeData, position as Position);
+      const raw = savedPlaneTimesToRawTimes(config, { x, y, z });
+      const payload = [
+        { node_code: "", node_id: MARSEquipmentData.x_id, data_index: 20, time: raw.x },
+        { node_code: "", node_id: MARSEquipmentData.y_id, data_index: 20, time: raw.y },
+        { node_code: "", node_id: MARSEquipmentData.z_id, data_index: 20, time: raw.z },
+      ];
+      return getAnalysisDataApi(payload).then((data) => normalizeVibrationAxes(data, config));
+    };
+    Promise.allSettled(
+      list.map((point) =>
+        loadOne(point)
+          .catch(() => loadOne(point)) // one retry: MARS is often just slow
+          .then((data) => {
+            setVibrationAnalysisData((prev) => ({ ...prev, [point.position]: data }));
+          })
+          .catch((err) => {
+            console.error(`Vibration graph for ${point.position} failed:`, err);
+            setFailedVibe((prev) => [...prev, point]);
+          }),
+      ),
+    ).finally(() => setIsAutoLoadingVibe(false));
+  };
+
   const autoLoadedVibeRef = React.useRef(false);
   useEffect(() => {
     if (autoLoadedVibeRef.current) return;
@@ -540,69 +584,14 @@ export function VibrationCheckSection({
 
     if (toFetch.length === 0) return;
 
-    setIsAutoLoadingVibe(true);
-
-    Promise.all(
-      toFetch.map(({ position, x, y, z }) => {
-        // Saved times are per plane (already swapped); MARS needs them per raw sensor node.
-        const config = readSavedSensorConfig(vd, position as Position);
-        const raw = savedPlaneTimesToRawTimes(config, { x, y, z });
-        const payload = [
-          {
-            node_code: "",
-            node_id: MARSEquipmentData.x_id,
-            data_index: 20,
-            time: raw.x,
-          },
-          {
-            node_code: "",
-            node_id: MARSEquipmentData.y_id,
-            data_index: 20,
-            time: raw.y,
-          },
-          {
-            node_code: "",
-            node_id: MARSEquipmentData.z_id,
-            data_index: 20,
-            time: raw.z,
-          },
-        ];
-        return getAnalysisDataApi(payload).then((data) => ({
-          position,
-          data: normalizeVibrationAxes(data, config),
-        }));
-      }),
-    )
-      .then((results) => {
-        setVibrationAnalysisData((prev) => {
-          const next = { ...prev };
-          results.forEach(({ position, data }) => {
-            (next as any)[position] = data;
-          });
-          return next;
-        });
-        setPickDate((prev: any) => ({
-          ...prev,
-          pump_nde:
-            selectDate.find((d) => d.position === "pump_nde")?.oldestDate ||
-            "",
-          pump_de:
-            selectDate.find((d) => d.position === "pump_de")?.oldestDate ||
-            "",
-          motor_nde:
-            selectDate.find((d) => d.position === "motor_nde")?.oldestDate ||
-            "",
-          motor_de:
-            selectDate.find((d) => d.position === "motor_de")?.oldestDate ||
-            "",
-        }));
-      })
-      .catch((err) => {
-        console.error("Auto-load vibration graphs failed:", err);
-      })
-      .finally(() => {
-        setIsAutoLoadingVibe(false);
-      });
+    setPickDate((prev: any) => ({
+      ...prev,
+      pump_nde: selectDate.find((d) => d.position === "pump_nde")?.oldestDate || "",
+      pump_de: selectDate.find((d) => d.position === "pump_de")?.oldestDate || "",
+      motor_nde: selectDate.find((d) => d.position === "motor_nde")?.oldestDate || "",
+      motor_de: selectDate.find((d) => d.position === "motor_de")?.oldestDate || "",
+    }));
+    loadVibePositions(toFetch);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [MARSEquipmentData.x_id, savedVibeData?.check_id]);
 
@@ -630,6 +619,18 @@ export function VibrationCheckSection({
           <div className="flex items-center gap-2 py-2 text-sm text-muted-foreground">
             <Spinner className="h-4 w-4" />
             Loading vibration data...
+          </div>
+        )}
+        {!isAutoLoadingVibe && failedVibe.length > 0 && (
+          <div role="alert" className="flex flex-wrap items-center gap-3 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+            <span className="min-w-0 flex-1">
+              Couldn’t load the graphs for{" "}
+              <b>{failedVibe.map((p) => VIBE_POINT_NAMES[p.position] ?? p.position).join(", ")}</b>
+              {" "}— the vibration server (MARS) didn’t answer in time. The saved values are not affected.
+            </span>
+            <Button type="button" variant="outline" size="sm" onClick={() => loadVibePositions(failedVibe)}>
+              Retry
+            </Button>
           </div>
         )}
 

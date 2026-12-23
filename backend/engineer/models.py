@@ -112,6 +112,7 @@ class EngineerReportCheckCal(models.Model):
     liquid_temp = models.TextField(max_length=10, blank=True, null=True)
     liquid_temp_unit = models.TextField(max_length=10, blank=True, null=True)
     npsha = models.TextField(max_length=10, blank=True, null=True)
+    npsha_unit = models.TextField(max_length=10, blank=True, null=True)
     npsha_actual = models.TextField(max_length=10, blank=True, null=True)
     npsha_actual_unit = models.TextField(max_length=10, blank=True, null=True)
     suction_fluid_velo = models.TextField(max_length=10, blank=True, null=True)

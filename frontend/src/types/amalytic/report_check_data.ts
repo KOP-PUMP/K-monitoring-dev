@@ -22,6 +22,14 @@ export interface ReportCheckCalResponse {
     calc_npsha ?: number | string
     calc_suction_velo ?: number | string
     calc_discharge_velo ?: number | string
+    // Unit of each calc_* value (sent only when the value was calculated)
+    calc_head_ope_unit ?: string
+    calc_flow_ope_unit ?: string
+    calc_shaft_power_unit ?: string
+    calc_hyd_power_unit ?: string
+    calc_npsha_unit ?: string
+    calc_suction_velo_unit ?: string
+    calc_discharge_velo_unit ?: string
 }
 
 export interface ReportCheckFileCreateOut {
