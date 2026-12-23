@@ -508,7 +508,11 @@ class ReportController:
 
                 check_result = rc.report_check_cal(oprData)
 
-            for attr, value in payload.report_data.dict(exclude_unset=True).items():
+            # check_id is the row's link to the report and is never changed here.
+            # Report Edit fills its form from every saved key, check_id included,
+            # so it is sent back as a plain string — assigning that to the
+            # foreign key raised "must be a EngineerReportCheck instance".
+            for attr, value in payload.report_data.dict(exclude_unset=True, exclude={'check_id'}).items():
                 setattr(report_cal_instance, attr, value)
 
             # Operation Head, Shaft Power, Hydraulic Power, NPSHa and Suction/
@@ -669,8 +673,8 @@ class ReportController:
             return JsonResponse({"error": "Report not found"}, status=404)
 
 
-        for attr, value in payload.dict(exclude_unset=True).items():
-            setattr(report_instance, attr, value) 
+        for attr, value in payload.dict(exclude_unset=True, exclude={'check_id'}).items():
+            setattr(report_instance, attr, value)
         report_instance.save()
 
         return JsonResponse({"success": True, "message": "Report visual updated successfully"}, status=200)
