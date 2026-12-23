@@ -152,7 +152,11 @@ function UnitPicker({
     .filter((o) => o.value);
   const list = value && !options.some((o) => o.value === value) ? [{ value, label: value }, ...options] : options;
   return (
-    <Select value={value || undefined} onValueChange={onChange} disabled={disabled}>
+    // Ignore "": Radix Select keeps a hidden native <select> and, when the
+    // value is set before its <option> exists (a unit that isn't in the unit
+    // list, e.g. m/s for velocity), fires onValueChange("") and the saved unit
+    // was wiped from the form. A person can't pick "" here, so it's safe.
+    <Select value={value || undefined} onValueChange={(v) => v && onChange(v)} disabled={disabled}>
       <SelectTrigger
         aria-label={`${label} unit`}
         className="h-auto min-h-full w-auto min-w-[72px] max-w-[45%] shrink-0 gap-1 self-stretch rounded-none border-0 border-l border-border/70 bg-muted/30 px-2.5 py-0 text-[13px] text-foreground shadow-none focus:ring-0 [&>svg:last-child]:hidden"
