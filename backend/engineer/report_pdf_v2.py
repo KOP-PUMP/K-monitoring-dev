@@ -8,7 +8,7 @@ clipped when a text field is long.
 Sections (numbered in order, an empty optional section is left out):
   page 1  report & equipment information · summary of findings · recommendations
   page 2  hydraulic performance + pump curve · electrical · process conditions
-  page 3  vibration diagram (A–D) · ISO 10816-1 criteria · raw vibration data
+  page 3  vibration diagram (A–D) · ISO 10816-7 criteria · raw vibration data
   page 4  visual inspection · performance evaluation
   page 5  additional suggestions · vibration suggestions · approval
 
@@ -193,12 +193,15 @@ def _sub(title, note):
             f'<span style="font-weight:400;color:{MUTED};font-size:8.5px">{note}</span></div>')
 
 
-# ------------------------------------------------------------------ ISO 10816-1
-ISO_CLASSES = {
-    "I": ((0.71, 1.8, 4.5), "เครื่อง ≤ 15 kW"),
-    "II": ((1.12, 2.8, 7.1), "เครื่อง 15–75 kW"),
-    "III": ((1.8, 4.5, 11.2), "เครื่อง > 75 kW แท่นฐานแข็ง"),
+# ------------------------------------------------------------------ ISO 10816-7
+# ISO 10816-7 (rotodynamic pumps), Category 1 — pumps with high reliability /
+# availability requirements. Zone boundaries A/B, B/C, C/D in mm/s RMS, by the
+# driver's rated power. The same table K-Monitoring shows customers.
+ISO_GROUPS = {
+    "≤ 200 kW": (2.5, 4.0, 6.5),
+    "> 200 kW": (3.5, 5.0, 7.6),
 }
+ISO_NAME = "ISO 10816-7 Category 1"
 ZONE_STATUS = {"A": "ok", "B": "ok", "C": "warn", "D": "bad"}
 
 
@@ -215,14 +218,9 @@ def _motor_kw(pump):
 
 
 def _iso_class(pump):
+    """Power group of the pump train (by motor kW; unknown counts as ≤ 200 kW)."""
     kw = _motor_kw(pump)
-    if kw is None or kw <= 15:
-        cls = "I"
-    elif kw <= 75:
-        cls = "II"
-    else:
-        cls = "III"
-    return cls, kw
+    return ("> 200 kW" if kw is not None and kw > 200 else "≤ 200 kW"), kw
 
 
 # Measurement points on the pump-train drawing, left to right: label, equipment,
@@ -273,7 +271,7 @@ class ReportV2:
         self.curve_chart = curve_chart
         self.n = 0
         self.iso, self.kw = _iso_class(self.P)
-        self.limits = ISO_CLASSES[self.iso][0]
+        self.limits = ISO_GROUPS[self.iso]
 
     # -------------------------------------------------------- common
     def sec(self, title, inner, en=None, note=None, mt=14, cls=""):
@@ -400,10 +398,10 @@ class ReportV2:
                 if v is not None and (worst_v is None or v > worst_v):
                     worst_v, where = v, f"{name} แนว {axl}"
         if worst_v is None:
-            out.append(("การสั่นสะเทือน", f"ISO 10816-1 Class {self.iso} ไม่เกิน {lim} mm/s", "–", "na"))
+            out.append(("การสั่นสะเทือน", f"{ISO_NAME} ({self.iso}) ไม่เกิน {lim} mm/s", "–", "na"))
         else:
             z, t = self.zone(worst_v)
-            out.append(("การสั่นสะเทือน", f"ISO 10816-1 Class {self.iso} ไม่เกิน {lim} mm/s",
+            out.append(("การสั่นสะเทือน", f"{ISO_NAME} ({self.iso}) ไม่เกิน {lim} mm/s",
                         f"สูงสุด {worst_v:.2f} mm/s ที่ {E(where)} (Zone {z})", t))
 
         auto("อุณหภูมิ Bearing housing", "ไม่เกิน 70 °C", "bearing_temp")
@@ -657,17 +655,17 @@ class ReportV2:
                 f'<div style="font-size:8.5px;color:{MUTED};text-align:center">รูปที่ 2 — จุดวัด A–D ค่า Velocity RMS หน่วย mm/s '
                 f'(H แนวนอน, V แนวตั้ง, A แนวแกน) อุณหภูมิ Bearing (°C) แสดงที่หัวกล่อง</div>')
         kw = f"มอเตอร์ {self.kw:g} kW" if self.kw is not None else "ไม่ทราบกำลังมอเตอร์"
-        note = f"ISO 10816-1 Class {self.iso} ({kw})"
+        note = f"{ISO_NAME}, {self.iso} ({kw})"
         if not _blank(V.get("env_vibration")):
             note += f' · การสั่นของพื้นที่ {_fmt(V.get("env_vibration"))} mm/s'
         out = self.sec("การสั่นสะเทือนและอุณหภูมิ Bearing", diag, en="Vibration", note=note, mt=0, cls="newpage")
 
         a, b, c = self.limits
         crit = _table(["Zone", "Velocity RMS " + _u("(mm/s)"), "ความหมาย"], [
-            ["A", f"≤ {a}", "เครื่องใหม่ที่เพิ่งติดตั้ง"], ["B", f"{a} – {b}", "ใช้งานต่อเนื่องระยะยาวได้"],
-            ["C", f"{b} – {c}", "ใช้งานได้เฉพาะระยะสั้น ควรวางแผนแก้ไข"], ["D", f"> {c}", "ระดับที่อาจทำให้เครื่องเสียหาย"]],
+            ["A", f"≤ {a}", "เครื่องใหม่ที่เพิ่งติดตั้ง"], ["B", f"{a} – {b}", "ใช้งานระยะยาวได้ไม่มีข้อจำกัด"],
+            ["C", f"{b} – {c}", "ใช้งานระยะยาวได้แบบมีข้อจำกัด ควรวางแผนแก้ไข"], ["D", f"> {c}", "ระดับที่อาจทำให้เครื่องเสียหาย"]],
             ["12%", "30%", "58%"], fs=9, tints=[{0: _tint("ok")}, {0: _tint("ok")}, {0: _tint("warn")}, {0: _tint("bad")}])
-        out += self._sec("", f"เกณฑ์การประเมิน ISO 10816-1 Class {self.iso}", crit, en="Evaluation criteria")
+        out += self._sec("", f"เกณฑ์การประเมิน {ISO_NAME} ({self.iso})", crit, en="Evaluation criteria")
 
         def raw(prefix):
             rows = [[f"<b>{b_}</b>", n] + [_fmt(V.get(f"{prefix}_{eq}_{sd}_{ax}")) for _, ax in AXES] for b_, eq, sd, n, _ in POINTS]
